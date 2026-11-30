@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "entryPoint": "WebSocketControl.dll",
   "description": "Let local applications send device commands to MultiShock.",
-  "sdkVersion": "1.15.0",
+  "sdkVersion": "1.17.0",
   "platforms": ["win-x64", "linux-x64", "osx-x64", "osx-arm64"],
   "tags": ["websocket", "automation", "api"]
 }

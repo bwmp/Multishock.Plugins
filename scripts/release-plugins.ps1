@@ -10,6 +10,8 @@ param(
     [string]$Plugin = "",
     [string]$SdkVersion = "",
     [string]$MinAppVersion = "",
+    [ValidateSet("win-x64", "linux-x64")]
+    [string]$Platform = $(if ($IsLinux) { "linux-x64" } else { "win-x64" }),
     [string]$CatalogBaseUrl = "https://github.com/bwmp/Multishock.Plugins/releases/download/plugin-catalog"
 )
 
@@ -33,11 +35,12 @@ function New-PluginManifestV2 {
         [string]$CsprojPath,
         [string]$PluginId,
         [string]$SdkVersion,
-        [string]$MinAppVersion
+        [string]$MinAppVersion,
+        [string]$ManifestPath
     )
 
     $existing = $null
-    $existingPath = Join-Path (Split-Path $CsprojPath -Parent) "plugin.json"
+    $existingPath = $ManifestPath
     if (Test-Path $existingPath) {
         try { $existing = Get-Content $existingPath -Raw | ConvertFrom-Json } catch { }
     }
@@ -127,22 +130,41 @@ $ScriptsDir = $PSScriptRoot
 $PluginsRepoRoot = Split-Path -Parent $ScriptsDir
 $RepoRoot = Join-Path $PluginsRepoRoot "Plugins"
 
+if ($Platform -eq "linux-x64" -and -not $IsLinux) {
+    throw "Linux packages must be built with PowerShell on Linux so platform-specific code and native libraries are included."
+}
+if ($Platform -eq "win-x64" -and $IsLinux) {
+    throw "Windows packages must be built on Windows. Use -Platform linux-x64 on Linux."
+}
+
+function Get-ReleaseManifestPath {
+    param([string]$PluginFolder)
+    $linuxManifest = Join-Path $PluginFolder "plugin.linux.json"
+    if ($Platform -eq "linux-x64" -and (Test-Path $linuxManifest)) { return $linuxManifest }
+    return Join-Path $PluginFolder "plugin.json"
+}
+
 $ReleaseOutputDir = Join-Path $PluginsRepoRoot "releases"
 
 # Create release output directory
 New-Item -ItemType Directory -Force -Path $ReleaseOutputDir | Out-Null
 
-# Find all plugin projects: any folder with a matching .csproj (plugins are not
-# required to carry a "*Plugin" name suffix - e.g. TwitchIntegration, VRChatOSC)
+$releaseConfig = Get-Content (Join-Path $PluginsRepoRoot "release-please-config.json") -Raw | ConvertFrom-Json
+$releasePaths = @($releaseConfig.packages.PSObject.Properties.Name)
+
+# Use the same release lineup for versioned releases and the installable catalog.
 $PluginFolders = Get-ChildItem -Path $RepoRoot -Directory | Where-Object {
-    $_.Name -ne "PluginTemplate" -and
+    "Plugins/$($_.Name)" -in $releasePaths -and
     (Test-Path (Join-Path $_.FullName "$($_.Name).csproj"))
+} | Where-Object {
+    $metadata = Get-Content (Get-ReleaseManifestPath $_.FullName) -Raw | ConvertFrom-Json
+    $Platform -in @($metadata.platforms)
 }
 
 if ($Plugin) {
     $PluginFolders = $PluginFolders | Where-Object { $_.Name -eq $Plugin -or $_.Name -eq "${Plugin}Plugin" }
     if ($PluginFolders.Count -eq 0) {
-        Write-Host "Error: Plugin '$Plugin' not found!" -ForegroundColor Red
+        Write-Host "Error: Plugin '$Plugin' not found or not enabled for release!" -ForegroundColor Red
         exit 1
     }
 }
@@ -201,7 +223,10 @@ foreach ($folder in $PluginFolders) {
         $pluginId = Get-PluginId -PluginFolder $folder.FullName -PluginName $pluginName
         $effectiveSdk = if ($SdkVersion) { $SdkVersion } else { $sharedSdkVersion }
         $manifest = New-PluginManifestV2 -PluginName $pluginName -Version $version -CsprojPath $csprojPath `
-            -PluginId $pluginId -SdkVersion $effectiveSdk -MinAppVersion $MinAppVersion
+            -PluginId $pluginId -SdkVersion $effectiveSdk -MinAppVersion $MinAppVersion `
+            -ManifestPath (Get-ReleaseManifestPath $folder.FullName)
+
+        if ($Platform -eq "linux-x64") { $manifest.platforms = @($Platform) }
 
         $manifestErrors = Test-PluginManifestV2 -Manifest $manifest
         if ($manifestErrors.Count -gt 0) {
@@ -213,7 +238,8 @@ foreach ($folder in $PluginFolders) {
         Write-Host "  → Manifest v2 written (id: $pluginId)" -ForegroundColor Yellow
 
         # Create the .msplugin package (zip)
-        $packageName = "$pluginName-$version.msplugin"
+        $platformSuffix = if ($Platform -eq "linux-x64") { "-$Platform" } else { "" }
+        $packageName = "$pluginName-$version$platformSuffix.msplugin"
         $packagePath = Join-Path $ReleaseOutputDir $packageName
         $zipStagingPath = "$packagePath.zip"
 
@@ -323,7 +349,8 @@ if ($ReleasedPlugins.Count -gt 0) {
             }
         })
     }
-    $catalogPath = Join-Path $ReleaseOutputDir "plugin-index.json"
+    $catalogName = if ($Platform -eq "linux-x64") { "plugin-index.$Platform.json" } else { "plugin-index.json" }
+    $catalogPath = Join-Path $ReleaseOutputDir $catalogName
     $catalog | ConvertTo-Json -Depth 8 | Set-Content -Path $catalogPath -Encoding utf8
     Write-Host "  ✓ Catalog: $catalogPath" -ForegroundColor Green
     Write-Host ""

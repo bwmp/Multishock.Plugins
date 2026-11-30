@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "com.multishock.obsintegration",
   "name": "OBS",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "entryPoint": "OBSIntegration.dll",
   "description": "Connect to OBS Studio to switch scenes, toggle sources and react to stream events from a flow.",
-  "sdkVersion": "1.15.0",
+  "sdkVersion": "1.17.0",
   "platforms": ["win-x64", "linux-x64"]
 }

@@ -5,6 +5,6 @@
   "version": "0.1.0",
   "entryPoint": "SteamVROverlay.dll",
   "description": "Control shockers and view plugin information from your wrist in SteamVR.",
-  "sdkVersion": "1.15.0",
+  "sdkVersion": "1.17.0",
   "platforms": ["win-x64"]
 }

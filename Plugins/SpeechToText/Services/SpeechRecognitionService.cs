@@ -23,7 +23,7 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
     private Task? _transcriptionTask;
     private Channel<TranscriptionChunk>? _chunks;
 
-    private WaveInEvent? _waveIn;
+    private IWaveIn? _waveIn;
     private WhisperFactory? _factory;
     private WhisperProcessor? _processor;
 
@@ -46,6 +46,9 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
     {
         get
         {
+            if (OperatingSystem.IsLinux())
+                return LinuxMicrophoneCapture.IsAvailable;
+
             try
             {
                 return WaveInEvent.DeviceCount > 0;
@@ -71,6 +74,11 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
 
     public IReadOnlyList<SpeechInputDevice> GetAvailableInputDevices()
     {
+        if (OperatingSystem.IsLinux())
+            return LinuxMicrophoneCapture.IsAvailable
+                ? [new SpeechInputDevice(-1, "System default (PulseAudio / PipeWire)", 1)]
+                : [];
+
         var devices = new List<SpeechInputDevice>();
 
         try
@@ -107,7 +115,9 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
 
             if (!IsAvailable)
             {
-                PublishError("No recording device is available for Whisper speech recognition");
+                PublishError(OperatingSystem.IsLinux()
+                    ? "Linux recording requires parec (pulseaudio-utils) and a running PulseAudio or PipeWire PulseAudio service."
+                    : "No recording device is available for Whisper speech recognition");
                 return false;
             }
 
@@ -643,8 +653,11 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
         return devices[0];
     }
 
-    private static WaveInEvent CreateWaveIn(int deviceNumber)
+    private static IWaveIn CreateWaveIn(int deviceNumber)
     {
+        if (OperatingSystem.IsLinux())
+            return new LinuxMicrophoneCapture();
+
         return new WaveInEvent
         {
             DeviceNumber = deviceNumber,

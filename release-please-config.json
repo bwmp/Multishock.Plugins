@@ -46,6 +46,16 @@
                     "type": "json",
                     "path": "plugin.json",
                     "jsonpath": "$.version"
+                },
+                {
+                    "type": "json",
+                    "path": "plugin.linux.json",
+                    "jsonpath": "$.version"
+                },
+                {
+                    "type": "json",
+                    "path": "plugin.macos.json",
+                    "jsonpath": "$.version"
                 }
             ]
         },
@@ -55,19 +65,6 @@
             "changelog-path": "CHANGELOG.md",
             "extra-files": [
                 "OBSIntegration.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/ThroneIntegration": {
-            "release-type": "simple",
-            "component": "ThroneIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "ThroneIntegration.csproj",
                 {
                     "type": "json",
                     "path": "plugin.json",
@@ -107,71 +104,6 @@
             "changelog-path": "CHANGELOG.md",
             "extra-files": [
                 "RandomNodes.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/TikTokIntegration": {
-            "release-type": "simple",
-            "component": "TikTokIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "TikTokIntegration.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/FanslyIntegration": {
-            "release-type": "simple",
-            "component": "FanslyIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "FanslyIntegration.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/JoystickIntegration": {
-            "release-type": "simple",
-            "component": "JoystickIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "JoystickIntegration.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/StreamElementsIntegration": {
-            "release-type": "simple",
-            "component": "StreamElementsIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "StreamElementsIntegration.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/StreamlabsIntegration": {
-            "release-type": "simple",
-            "component": "StreamlabsIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "StreamlabsIntegration.csproj",
                 {
                     "type": "json",
                     "path": "plugin.json",

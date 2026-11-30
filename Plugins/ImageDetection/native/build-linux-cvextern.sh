@@ -2,7 +2,7 @@
 # Builds native/linux-x64/libcvextern.so: Emgu CV's native wrapper with only the OpenCV modules
 # Image Detection uses (core, imgproc, imgcodecs), linked statically against its dependencies.
 #
-# It runs in the manylinux_2_28 image, so the result needs nothing but glibc 2.27+ and loads on
+# It runs in the manylinux_2_28 image, so the result needs glibc 2.28+ and loads on
 # any current distribution. Emgu's published Ubuntu runtime instead needs ~50 system libraries
 # at Ubuntu 24.04's exact versions.
 #

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Razor">
     <PropertyGroup>
         <TargetFramework Condition="$([MSBuild]::IsOSPlatform('windows'))">net10.0-windows10.0.17763.0</TargetFramework>
-        <PluginVersion>1.1.0</PluginVersion> <!-- x-release-please-version -->
+        <PluginVersion>1.2.0</PluginVersion> <!-- x-release-please-version -->
     </PropertyGroup>
 </Project>

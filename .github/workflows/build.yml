@@ -8,6 +8,9 @@ on:
       - 'Plugins/**'
       - 'Tests/**'
       - 'Shared/**'
+      - 'scripts/**'
+      - 'release-please-config.json'
+      - '.release-please-manifest.json'
       - 'Directory.*.props'
       - 'Directory.Build.targets'
       - 'MultiShock.Plugins.slnx'
@@ -19,6 +22,9 @@ on:
       - 'Plugins/**'
       - 'Tests/**'
       - 'Shared/**'
+      - 'scripts/**'
+      - 'release-please-config.json'
+      - '.release-please-manifest.json'
       - 'Directory.*.props'
       - 'Directory.Build.targets'
       - 'MultiShock.Plugins.slnx'
@@ -76,7 +82,33 @@ jobs:
           name: randomnodes-windows-package
           path: cross-platform-fixtures
 
+      - name: Cache Linux image detection runtime
+        id: cv-cache
+        uses: actions/cache@v5
+        with:
+          path: Plugins/ImageDetection/native/linux-x64
+          key: linux-cvextern-${{ hashFiles('Plugins/ImageDetection/native/build-linux-cvextern.sh') }}
+
+      - name: Build Linux image detection runtime
+        if: steps.cv-cache.outputs.cache-hit != 'true'
+        run: bash Plugins/ImageDetection/native/build-linux-cvextern.sh
+
+      - name: Build Linux release packages
+        shell: pwsh
+        run: ./scripts/release-plugins.ps1 -Platform linux-x64
+
       - name: Test portable plugin code without devices
         env:
+          LINUX_PLUGIN_PACKAGE_DIR: ${{ github.workspace }}/releases
           RANDOM_NODES_WINDOWS_PACKAGE: ${{ github.workspace }}/cross-platform-fixtures/RandomNodes.msplugin
         run: dotnet test Tests/PortablePlugins.Tests/PortablePlugins.Tests.csproj -c Release --nologo -p:SkipPluginPackaging=true
+
+      - name: Upload Linux plugin packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-msplugin-packages
+          path: |
+            releases/*-linux-x64.msplugin
+            releases/*-linux-x64.msplugin.sha256
+            releases/plugin-index.linux-x64.json
+          if-no-files-found: error

@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "com.multishock.randomnodes",
   "name": "Random nodes",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "entryPoint": "RandomNodes.dll",
   "description": "Add media status, randomness, text checks, time and delays to flows.",
-  "sdkVersion": "1.15.0",
+  "sdkVersion": "1.17.0",
   "platforms": ["win-x64", "osx-x64", "osx-arm64", "linux-x64", "linux-arm64"]
 }

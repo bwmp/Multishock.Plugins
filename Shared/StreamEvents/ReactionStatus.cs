@@ -1,6 +1,4 @@
-using StreamElementsIntegration.Models;
-
-namespace StreamElementsIntegration.Components.Shared;
+namespace MultiShock.Plugins.Shared;
 
 public enum ReactionState
 {

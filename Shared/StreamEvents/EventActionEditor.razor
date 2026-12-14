@@ -1,6 +1,5 @@
 @using MultiShock.PluginSdk
 @using MultiShock.PluginSdk.Components
-@using StreamlabsIntegration.Models
 @implements IDisposable
 
 <PageHeader Title="@Info.DisplayName" Icon="@Info.Icon" Description="@($"{Description} Changes save automatically.")">
@@ -171,13 +170,15 @@
     [Parameter, EditorRequired] public EventTypeInfo Info { get; set; } = default!;
     [Parameter] public string Description { get; set; } = "";
 
-    private const string KeywordDescription = "Runs when the message contains this text.";
-    private bool IsMoney => Info.Type is StreamlabsEventType.Donation or StreamlabsEventType.SuperChat;
+    private string KeywordDescription => Info.MatchesItemName
+        ? "Runs when the message or item name contains this text."
+        : "Runs when the message contains this text.";
+    private bool IsMoney => Info.IsMoney;
 
     private string AmountUnit => IsMoney ? "amount" : Info.AmountLabel.ToLowerInvariant();
     private double AmountStep => IsMoney ? 0.01 : 1;
 
-    private static readonly string PluginId = StreamlabsIntegrationPlugin.PluginId;
+    private static readonly string PluginId = StreamPlugin.PluginId;
     private ActionConfigService Service => PluginServiceLocator.GetRequiredService<ActionConfigService>(PluginId);
     private EventActionConfig Cfg => Service.Get(Info.Type);
 

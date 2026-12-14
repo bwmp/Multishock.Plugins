@@ -1,13 +1,16 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
+using MultiShock.Plugins.Shared;
 
 namespace TwitchIntegration.Services;
 
-public class FollowConfigService : IDisposable
+public partial class FollowConfigService : IDisposable, IAsyncDisposable
 {
+    [JsonSerializable(typeof(FollowerListResponse))]
+    private partial class FollowersJson : JsonSerializerContext;
+
     private const string ConfigFileName = "follow-config.json";
 
     private readonly IPluginHost _pluginHost;
@@ -15,7 +18,9 @@ public class FollowConfigService : IDisposable
     private readonly TwitchEventSubService _eventSubService;
     private readonly TwitchAuthService _authService;
     private readonly HttpClient _httpClient = new();
-    private readonly string _configPath;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Task _startupFetch = Task.CompletedTask;
+    private readonly PluginConfigFile<FollowConfig> _configFile;
     private readonly object _roundRobinLock = new();
     private readonly HashSet<string> _knownFollowerIds = new();
 
@@ -24,6 +29,8 @@ public class FollowConfigService : IDisposable
     private bool _isFetching;
     private bool _hasFetchedThisSession;
     private FollowConfig _config = new();
+
+    public string? ConfigError => _configFile.Error;
 
     public event Action? ConfigChanged;
 
@@ -47,7 +54,7 @@ public class FollowConfigService : IDisposable
         _authService = authService;
 
         var dataPath = _pluginHost.GetPluginDataPath(TwitchIntegrationPlugin.PluginId);
-        _configPath = Path.Combine(dataPath, ConfigFileName);
+        _configFile = new(Path.Combine(dataPath, ConfigFileName), TwitchConfigJson.Default.FollowConfig, TwitchIntegrationPlugin.Logger);
 
         LoadConfig();
 
@@ -56,7 +63,8 @@ public class FollowConfigService : IDisposable
 
         if (_config.FetchFollowersOnStartup)
         {
-            _ = Task.Run(async () => await FetchFollowersAsync());
+            var token = _lifetime.Token;
+            _startupFetch = Task.Run(() => FetchFollowersAsync(token));
         }
     }
 
@@ -66,8 +74,16 @@ public class FollowConfigService : IDisposable
 
         _eventSubService.OnFollow -= HandleFollowEvent;
         _eventSubService.ConnectionStateChanged -= OnConnectionStateChanged;
+        _lifetime.Cancel();
         _httpClient.Dispose();
+        _lifetime.Dispose();
         _isDisposed = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+        await _startupFetch.ConfigureAwait(false);
     }
 
     public void SetEnabled(bool enabled)
@@ -137,21 +153,19 @@ public class FollowConfigService : IDisposable
             return new FollowFetchResult(false, "Already fetching followers", 0);
         }
 
-        var token = await _authService.GetAccessTokenAsync(cancellationToken);
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return new FollowFetchResult(false, "No OAuth token. Connect Twitch first.", 0);
-        }
-
         _isFetching = true;
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var token = await _authService.GetAccessTokenAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(token))
+                return new FollowFetchResult(false, "No OAuth token. Connect Twitch first.", 0);
             var userId = _eventSubService.CurrentUserId;
             var userName = _eventSubService.CurrentUserName;
 
             if (string.IsNullOrEmpty(userId))
             {
-                var validation = await _eventSubService.ValidateTokenAsync(token);
+                var validation = await _eventSubService.ValidateTokenAsync(token, cancellationToken);
                 if (!validation.IsValid || validation.UserId == null)
                 {
                     return new FollowFetchResult(false, validation.Error ?? "Unable to validate token", 0);
@@ -186,7 +200,7 @@ public class FollowConfigService : IDisposable
                 }
 
                 var payload = await response.Content.ReadAsStringAsync(cancellationToken);
-                var page = JsonSerializer.Deserialize<FollowerListResponse>(payload);
+                var page = JsonSerializer.Deserialize(payload, FollowersJson.Default.FollowerListResponse);
                 if (page?.Data == null || page.Data.Count == 0)
                 {
                     break;
@@ -204,6 +218,7 @@ public class FollowConfigService : IDisposable
             }
             while (!string.IsNullOrEmpty(cursor) && !cancellationToken.IsCancellationRequested);
 
+            cancellationToken.ThrowIfCancellationRequested();
             _config.KnownFollowerIds = _knownFollowerIds.ToList();
             _config.LastFetchedUtc = DateTime.UtcNow;
             _hasFetchedThisSession = true;
@@ -241,7 +256,7 @@ public class FollowConfigService : IDisposable
         if (_hasFetchedThisSession) return;
         if (!_config.FetchFollowersOnStartup) return;
 
-        _ = Task.Run(async () => await FetchFollowersAsync());
+        _eventSubService.RunSessionTask(FetchFollowersAsync);
     }
 
     private void HandleFollowEvent(FollowEvent followEvent)
@@ -264,13 +279,13 @@ public class FollowConfigService : IDisposable
         var intensity = Math.Clamp(_config.Intensity, 1, 100);
         var duration = Math.Clamp(_config.Duration, 0.1, 15.0);
 
-        _ = ExecuteActionAsync(intensity, duration, _config.CommandType, _config.Mode, _config.WarningVibrate);
+        _eventSubService.RunSessionTask(token => ExecuteActionAsync(intensity, duration, _config.CommandType, _config.Mode, _config.WarningVibrate, token));
 
         AutoMessageActivated?.Invoke(AutoMessageActivation.Create(
             AutoMessageTrigger.Follow, followEvent.UserName, intensity, duration));
     }
 
-    private async Task ExecuteActionAsync(int intensity, double duration, string commandTypeString, SelectionMode mode, bool warningVibrate)
+    private async Task ExecuteActionAsync(int intensity, double duration, string commandTypeString, SelectionMode mode, bool warningVibrate, CancellationToken cancellationToken)
     {
         var commandType = commandTypeString switch
         {
@@ -304,7 +319,7 @@ public class FollowConfigService : IDisposable
                 shockerIds: shockerIdInts
             );
 
-            await Task.Delay(1000);
+            await Task.Delay(1000, cancellationToken);
         }
 
         _deviceActions.PerformAction(
@@ -360,24 +375,7 @@ public class FollowConfigService : IDisposable
 
     private void LoadConfig()
     {
-        try
-        {
-            if (File.Exists(_configPath))
-            {
-                var json = File.ReadAllText(_configPath);
-                _config = JsonSerializer.Deserialize<FollowConfig>(json) ?? CreateDefaultConfig();
-            }
-            else
-            {
-                _config = CreateDefaultConfig();
-                SaveConfig();
-            }
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to load follow config");
-            _config = CreateDefaultConfig();
-        }
+        _config = _configFile.Load(CreateDefaultConfig);
 
         _knownFollowerIds.Clear();
         foreach (var id in (_config.KnownFollowerIds ?? []).Distinct())
@@ -388,17 +386,9 @@ public class FollowConfigService : IDisposable
 
     private void SaveConfig()
     {
-        try
-        {
-            _config.KnownFollowerIds = _knownFollowerIds.ToList();
-            var json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_configPath, json);
-            ConfigChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to save follow config");
-        }
+        _config.KnownFollowerIds = _knownFollowerIds.ToList();
+        _configFile.Save(_config);
+        ConfigChanged?.Invoke();
     }
 
     private static FollowConfig CreateDefaultConfig()

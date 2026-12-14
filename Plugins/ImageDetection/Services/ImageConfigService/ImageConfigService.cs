@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using ImageDetection.Models;
 using MultiShock.PluginSdk;
+using MultiShock.Plugins.Shared;
 
 namespace ImageDetection.Services;
 
@@ -13,9 +15,8 @@ public partial class ImageConfigService
     private const string ConfigFileName = "detection-config.json";
     private const string ModulesFolderName = "modules";
 
-    private readonly IPluginHost _pluginHost;
     private readonly string _dataPath;
-    private readonly string _configPath;
+    private readonly PluginConfigFile<ConfigState> _configFile;
     private readonly string _modulesPath;
 
     private readonly object _lock = new();
@@ -24,6 +25,8 @@ public partial class ImageConfigService
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        RespectNullableAnnotations = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new JsonStringEnumConverter() }
     };
@@ -35,14 +38,10 @@ public partial class ImageConfigService
 
     public ImageConfigService(IPluginHost pluginHost)
     {
-        _pluginHost = pluginHost;
-
-        _dataPath = _pluginHost.GetPluginDataPath(ImageDetectionPlugin.PluginId);
-        _configPath = Path.Combine(_dataPath, ConfigFileName);
+        _dataPath = pluginHost.GetPluginDataPath(ImageDetectionPlugin.PluginId);
+        _configFile = new(Path.Combine(_dataPath, ConfigFileName),
+            (JsonTypeInfo<ConfigState>)JsonOptions.GetTypeInfo(typeof(ConfigState)));
         _modulesPath = Path.Combine(_dataPath, ModulesFolderName);
-
-        Directory.CreateDirectory(_dataPath);
-        Directory.CreateDirectory(_modulesPath);
 
         LoadConfig();
     }

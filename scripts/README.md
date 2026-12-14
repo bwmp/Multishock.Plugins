@@ -27,13 +27,10 @@ Scripts for creating, building, and managing MultiShock plugins.
 .\scripts\new-plugin.ps1
 
 # With parameters
-.\scripts\new-plugin.ps1 -Name "TwitchIntegration" -Id "com.yourname.twitch" -Description "Twitch chat integration"
+.\scripts\new-plugin.ps1 -Name "Text Tools" -Id "com.example.texttools" -Description "Process text"
 ```
 
-This will:
-1. Create the plugin folder with all necessary files
-2. Create `plugin.json` and register its version with `release-please-config.json`
-3. Add the plugin to `.release-please-manifest.json`
+The wizard creates a local project and adds it to the solution. Run `.\scripts\test-plugin-sdk.ps1` to verify SDK compatibility and build a temporary starter.
 
 ### Build Plugins
 
@@ -82,7 +79,7 @@ The repository includes automated workflows:
 
 ## Release Please Integration
 
-When you create a new plugin, it's automatically added to the release-please configuration. Each plugin has:
+Pass `-RegisterRelease` when creating a plugin approved for publication. This adds its configuration and version to the release list. Each registered plugin has
 - Its own `CHANGELOG.md` managed by release-please
 - Unique release tags: `<PluginName>-v<version>` (for example `TwitchIntegration-v1.3.0`)
 - Separate version tracking in `.release-please-manifest.json`

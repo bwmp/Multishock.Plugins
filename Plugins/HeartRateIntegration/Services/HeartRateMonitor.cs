@@ -9,7 +9,7 @@ public sealed class HeartRateMonitor(
     IBleHeartRateTransport transport,
     IEnumerable<IHeartRateProfile> profiles,
     ILogger logger,
-    TimeProvider clock) : IDisposable
+    TimeProvider clock) : IDisposable, IAsyncDisposable
 {
     private readonly IReadOnlyList<IHeartRateProfile> _profiles = profiles.ToArray();
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
@@ -18,6 +18,8 @@ public sealed class HeartRateMonitor(
     private readonly Queue<HeartRateMeasurement> _history = new();
     private CancellationTokenSource? _connection;
     private Task _worker = Task.CompletedTask;
+    private int _activeScans;
+    private TaskCompletionSource? _scansStopped;
     private HeartRateSnapshot _snapshot = new(HeartRateConnectionState.Disconnected, null, null, null);
     private bool _disposed;
 
@@ -44,9 +46,24 @@ public sealed class HeartRateMonitor(
 
     public async Task<IReadOnlyList<HeartRateDevice>> ScanAsync(CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
-        return await transport.ScanAsync(_profiles, linked.Token).ConfigureAwait(false);
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _activeScans++;
+        }
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+            return await transport.ScanAsync(_profiles, linked.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                if (--_activeScans == 0)
+                    _scansStopped?.TrySetResult();
+            }
+        }
     }
 
     public async Task ConnectAsync(HeartRateDevice device)
@@ -179,16 +196,25 @@ public sealed class HeartRateMonitor(
         }
     }
 
-    public void Dispose()
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+    public async ValueTask DisposeAsync()
     {
-        _lifecycle.Wait();
+        await _lifecycle.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_disposed)
-                return;
-            _disposed = true;
-            _lifetime.Cancel();
-            StopConnectionAsync().GetAwaiter().GetResult();
+            lock (_sync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                if (_activeScans > 0)
+                    _scansStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            await _lifetime.CancelAsync().ConfigureAwait(false);
+            await StopConnectionAsync().ConfigureAwait(false);
+            if (_scansStopped != null)
+                await _scansStopped.Task.ConfigureAwait(false);
             MeasurementReceived = null;
             _lifetime.Dispose();
         }

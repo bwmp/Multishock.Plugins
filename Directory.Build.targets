@@ -10,7 +10,8 @@
         <LocalPluginDir Condition="'$(LocalPluginDir)' == '' and $([MSBuild]::IsOSPlatform('windows'))">$(LOCALAPPDATA)\PiShock\MultiShock\Plugins</LocalPluginDir>
         <LocalPluginDir Condition="'$(LocalPluginDir)' == '' and $([MSBuild]::IsOSPlatform('osx'))">$(HOME)/Library/Application Support/PiShock/MultiShock/Plugins</LocalPluginDir>
         <LocalPluginDir Condition="'$(LocalPluginDir)' == ''">$(HOME)/.local/share/PiShock/MultiShock/Plugins</LocalPluginDir>
-        <PluginPackageDir Condition="'$(PluginPackageDir)' == ''">$(LocalPluginDir)</PluginPackageDir>
+        <_InstallPluginLocally Condition="'$(PluginPackageDir)' == ''">true</_InstallPluginLocally>
+        <PluginPackageDir Condition="'$(_InstallPluginLocally)' == 'true'">$(LocalPluginDir)</PluginPackageDir>
 
         <PluginManifestPath Condition="'$(PluginManifestPath)' == '' and $([MSBuild]::IsOSPlatform('osx')) and Exists('$(MSBuildProjectDirectory)/plugin.macos.json')">$(MSBuildProjectDirectory)/plugin.macos.json</PluginManifestPath>
         <PluginManifestPath Condition="'$(PluginManifestPath)' == '' and $([MSBuild]::IsOSPlatform('linux')) and Exists('$(MSBuildProjectDirectory)/plugin.linux.json')">$(MSBuildProjectDirectory)/plugin.linux.json</PluginManifestPath>
@@ -88,7 +89,8 @@
         <ZipDirectory SourceDirectory="$(PluginStagingDir)" DestinationFile="$(PluginPackagePath)" Overwrite="true" />
 
         <!-- Loose assemblies from the old copy-the-DLL workflow would be loaded alongside the package. -->
-        <Delete Files="$(LocalPluginDir)\$(AssemblyName).dll;$(LocalPluginDir)\$(AssemblyName).pdb;$(LocalPluginDir)\$(AssemblyName).deps.json" />
+        <Delete Files="$(LocalPluginDir)\$(AssemblyName).dll;$(LocalPluginDir)\$(AssemblyName).pdb;$(LocalPluginDir)\$(AssemblyName).deps.json"
+                Condition="'$(_InstallPluginLocally)' == 'true'" />
 
         <Message Importance="High" Text="Created plugin package: $(PluginPackagePath)" />
     </Target>

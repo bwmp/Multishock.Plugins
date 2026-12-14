@@ -5,7 +5,14 @@
 @inject IGlobalHotkeyService HotkeyService
 
 <div class="max-w-4xl space-y-4">
-    <p class="text-sm text-app-muted">Changes save automatically.</p>
+    @if (ConfigService.ConfigError is { } configError)
+    {
+        <Alert Variant="danger">@configError</Alert>
+    }
+    else
+    {
+        <p class="text-sm text-app-muted">Changes save automatically.</p>
+    }
     <Card Title="Detection">
         <Header><div class="panel-title">Detection</div><p class="panel-desc">Monitor, capture delay and capture backend are on the <a href="plugins/com-multishock-imagedetection/imagedetection" class="text-app-primary hover:underline">Image detection page</a>.</p></Header>
         <ChildContent>

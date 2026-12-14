@@ -1,2 +1,6 @@
 global using StreamElementsIntegration.Models;
 global using StreamElementsIntegration.Services;
+global using StreamPlugin = StreamElementsIntegration.StreamElementsIntegrationPlugin;
+global using StreamConnection = StreamElementsIntegration.Services.StreamElementsConnectionService;
+global using StreamEvent = StreamElementsIntegration.Models.StreamElementsEvent;
+global using StreamEventCatalog = StreamElementsIntegration.Models.StreamElementsEventCatalog;

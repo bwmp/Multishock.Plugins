@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "hotReload": false,
   "id": "com.multishock.imagedetection",
   "name": "Image detection",
   "version": "1.4.0",

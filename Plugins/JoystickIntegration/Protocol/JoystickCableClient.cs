@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using MultiShock.Plugins.Shared;
 
 namespace JoystickIntegration.Protocol;
 
@@ -62,28 +63,20 @@ public sealed class JoystickCableClient : IAsyncDisposable
 
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
-        var buffer = new byte[16 * 1024];
-        var sb = new StringBuilder();
+        var reader = new WebSocketTextReader();
 
         try
         {
             while (!ct.IsCancellationRequested && _ws?.State == WebSocketState.Open)
             {
-                sb.Clear();
-                WebSocketReceiveResult result;
-                do
+                var message = await reader.ReadAsync(_ws, ct);
+                if (message is null)
                 {
-                    result = await _ws.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
-                    if (result.MessageType == WebSocketMessageType.Close)
-                    {
-                        Disconnected?.Invoke("Server closed the connection");
-                        return;
-                    }
-                    sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                    Disconnected?.Invoke("Server closed the connection");
+                    return;
                 }
-                while (!result.EndOfMessage);
 
-                HandleMessage(sb.ToString());
+                HandleMessage(message);
             }
         }
         catch (OperationCanceledException)

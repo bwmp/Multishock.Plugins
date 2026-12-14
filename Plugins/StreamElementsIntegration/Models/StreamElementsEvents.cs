@@ -27,6 +27,8 @@ public sealed class StreamElementsEvent
     /// <summary>User-supplied message (tips/cheers/subs), if any.</summary>
     public string Message { get; init; } = "";
 
+    internal string MatchText => $"{Message} {Item}".Trim();
+
     /// <summary>
     /// Numeric amount, meaning depends on <see cref="Type"/>:
     /// money for tip, bits for cheer, months/streak for subscriber,

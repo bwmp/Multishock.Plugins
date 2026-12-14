@@ -2,24 +2,28 @@ using MultiShock.PluginSdk.Flow;
 
 namespace {{PLUGIN_FOLDER}}.Nodes;
 
-/// <summary>
-/// Example trigger node for {{DISPLAY_NAME}} plugin.
-/// </summary>
-public sealed class ExampleTriggerNode : {{SAFE_NAME}}EventNodeBase
+public sealed class ExampleNode : IFlowProcessNode
 {
-    public override string TypeId => "{{ROUTE_NAME}}.example";
-    public override string DisplayName => "{{DISPLAY_NAME}} Event";
-    public override string? Description => "Triggers when an example event occurs";
+    public string TypeId => "{{PLUGIN_ID}}.trim";
+    public string DisplayName => "Trim text";
+    public string Category => "{{DISPLAY_NAME}}";
+    public string Description => "Remove whitespace from the beginning and end of a string.";
+    public string Icon => "text";
+    public string? Color => null;
+    public IReadOnlyList<FlowPort> InputPorts { get; } = [FlowPort.FlowIn(), FlowPort.String("text", "Text")];
+    public IReadOnlyList<FlowPort> OutputPorts { get; } = [FlowPort.FlowOut(), FlowPort.String("result", "Result")];
+    public IReadOnlyDictionary<string, FlowProperty> Properties { get; } = new Dictionary<string, FlowProperty>();
 
-    public override IReadOnlyList<FlowPort> OutputPorts { get; } =
-    [
-        new FlowPort { Id = "triggered", Name = "Triggered", Type = FlowPortType.Flow },
-        FlowPort.String("data", "Data"),
-    ];
+    public IFlowNodeInstance CreateInstance(string instanceId, Dictionary<string, object?> config) =>
+        new FlowNodeInstance(instanceId, this, config);
 
-    public override IReadOnlyDictionary<string, FlowProperty> Properties => new Dictionary<string, FlowProperty>
+    public string TrimText(string? text) => text?.Trim() ?? string.Empty;
+
+    public Task<FlowNodeResult> ExecuteAsync(IFlowNodeInstance instance, FlowExecutionContext context, CancellationToken cancellationToken)
     {
-        ["exampleProperty"] = FlowProperty.String("Example Property", "default value", "An example property for the node"),
-    };
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = TrimText(context.GetInput<string>("text"));
+        return Task.FromResult(FlowNodeResult.Success(new() { ["result"] = result }));
+    }
 }
 

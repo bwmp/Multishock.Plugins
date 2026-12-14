@@ -2,9 +2,8 @@
 @using MultiShock.PluginSdk
 @using MultiShock.PluginSdk.Components
 @using OBSIntegration.Services
-@inject ObsWebSocketService ObsService
-@inject ObsConfigService ConfigService
 @implements IDisposable
+@inject IPluginHost PluginHost
 
 <PageHeader Title="OBS"
             Icon="monitor"
@@ -25,13 +24,14 @@
         }
     </Meta>
     <Actions>
+        <Button Text="Guided setup" Icon="route" Variant="ghost" Size="sm" OnClick="@(() => PluginHost.StartPluginGuidedSetup(OBSIntegrationPlugin.PluginId))" />
         @if (ObsService.IsConnected)
         {
-            <Button Variant="secondary" Icon="plug-zap" Text="Disconnect" OnClick="Disconnect" />
+            <Button data-guided-setup="obs-connect" Variant="secondary" Icon="plug-zap" Text="Disconnect" OnClick="Disconnect" />
         }
         else
         {
-            <Button Variant="primary" Icon="plug" Text="@(ObsService.IsConnecting ? "Connecting…" : "Connect")"
+            <Button data-guided-setup="obs-connect" Variant="primary" Icon="plug" Text="@(ObsService.IsConnecting ? "Connecting…" : "Connect")"
                     Title="@(ObsService.IsConnecting ? "Waiting for OBS to connect" : !PortValid || string.IsNullOrWhiteSpace(Host) ? "Enter an OBS host and a valid port first" : null)" Disabled="@(ObsService.IsConnecting || !PortValid || string.IsNullOrWhiteSpace(Host))" OnClick="Connect" />
         }
     </Actions>
@@ -45,12 +45,12 @@
     }
 
     <Card Title="Connection" Description="Host, port and password apply on the next connection. Save changes or connect to save all settings.">
-        <SettingRow Label="Host" Description="Address of the computer running OBS."><TextInput Class="[&_label]:sr-only" Label="OBS host" Value="@Host" ValueChanged="@(value => Host = value ?? string.Empty)" /></SettingRow>
+        <SettingRow Label="Host" Description="Address of the computer running OBS."><TextInput Class="[&_label]:sr-only" Label="OBS host" data-guided-setup="obs-address" Value="@Host" ValueChanged="@(value => Host = value ?? string.Empty)" /></SettingRow>
         <SettingRow Label="Port" Description="WebSocket server port, from 1 to 65535."><div class="w-28"><NumberInput Class="[&_label]:sr-only" Label="OBS port" Min="1" Max="65535" Step="1" Value="Port" ValueChanged="@(value => Port = value)" Error="@PortError" /></div></SettingRow>
         <SettingRow Label="Password" Description="Leave empty if OBS has no password."><TextInput Class="[&_label]:sr-only" Label="OBS password" InputType="password" Value="@Password" ValueChanged="@(value => Password = value ?? string.Empty)" /></SettingRow>
         <SettingRow Label="Auto-connect on startup" Description="Connect when MultiShock opens."><Toggle AriaLabel="Auto-connect to OBS on startup" Value="AutoConnect" ValueChanged="@ToggleAutoConnect" /></SettingRow>
         @if (string.IsNullOrWhiteSpace(Host) || !PortValid) { <p class="text-sm text-app-muted">Enter an OBS host and a whole port from 1 to 65535 to connect and save.</p> }
-        <details class="group/obs-setup border-t border-app-border">
+        <details data-guided-setup="obs-server" class="group/obs-setup border-t border-app-border">
             <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-panel py-3 [&::-webkit-details-marker]:hidden">
                 <span class="min-w-0">
                     <span class="panel-title block">Enable the OBS WebSocket server</span>
@@ -180,6 +180,8 @@
     private List<LogEntry> EventLog = new();
     private List<string> Scenes = new();
     private string? CurrentScene;
+    private CancellationTokenSource? _sceneRefresh;
+    private bool _disposed;
 
     private record LogEntry(DateTime Time, string Message, bool IsError = false);
 
@@ -204,8 +206,13 @@
         ("Filter Enabled Changed", "Triggers when a filter is enabled/disabled"),
     ];
 
+    private ObsWebSocketService ObsService { get; set; } = null!;
+    private ObsConfigService ConfigService { get; set; } = null!;
+
     protected override void OnInitialized()
     {
+        ObsService = PluginServiceLocator.GetRequiredService<ObsWebSocketService>(OBSIntegrationPlugin.PluginId);
+        ConfigService = PluginServiceLocator.GetRequiredService<ObsConfigService>(OBSIntegrationPlugin.PluginId);
         ObsService.ConnectionStateChanged += OnConnectionStateChanged;
         ObsService.ErrorOccurred += OnError;
         ObsService.StatusMessage += OnStatusMessage;
@@ -231,27 +238,30 @@
         var port = (int)Port!.Value;
         AddLog($"Connecting to {Host}:{port}…");
 
-        var success = await ObsService.ConnectAsync(Host, port, string.IsNullOrEmpty(Password) ? null : Password);
-        if (success)
-        {
-            await RefreshScenes();
-        }
+        await ObsService.ConnectAsync(Host, port, string.IsNullOrEmpty(Password) ? null : Password);
     }
 
     private async Task Disconnect()
     {
         await ObsService.DisconnectAsync();
-        Scenes.Clear();
-        CurrentScene = null;
         AddLog("Disconnected");
     }
 
     private bool SaveSettings()
     {
         if (!PortValid || string.IsNullOrWhiteSpace(Host)) { ErrorMessage = "Enter a whole port from 1 to 65535."; return false; }
-        ConfigService.Host = Host;
-        ConfigService.Port = (int)Port!.Value;
-        ConfigService.AutoConnect = AutoConnect;
+        HasSaved = false;
+        ErrorMessage = null;
+        try
+        {
+            ConfigService.SaveConnection(Host, (int)Port!.Value, AutoConnect);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorTitle = "Couldn't save the connection";
+            ErrorMessage = "Check available disk space and write access to the OBS plugin data folder, then try again.";
+            return false;
+        }
         try
         {
             ConfigService.Password = string.IsNullOrEmpty(Password) ? null : Password;
@@ -275,10 +285,44 @@
 
     private async Task RefreshScenes()
     {
-        var scenes = await ObsService.GetSceneListAsync();
-        Scenes = scenes.Select(s => s.SceneName).ToList();
-        CurrentScene = await ObsService.GetCurrentProgramSceneAsync();
-        StateHasChanged();
+        if (_disposed || _sceneRefresh is not null || !ObsService.IsConnected)
+            return;
+
+        using var refresh = new CancellationTokenSource();
+        _sceneRefresh = refresh;
+        try
+        {
+            var response = await ObsService.GetSceneListResponseAsync(refresh.Token);
+            if (refresh.IsCancellationRequested || !ObsService.IsConnected)
+                return;
+
+            if (response?.Scenes is null)
+            {
+                OnError("Could not get the scene list from OBS.");
+                return;
+            }
+
+            Scenes = response.Scenes.Select(s => s.SceneName).ToList();
+            CurrentScene = response.CurrentProgramSceneName;
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested || !ObsService.IsConnected) { }
+        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException or System.Text.Json.JsonException)
+        {
+            if (!refresh.IsCancellationRequested && ObsService.IsConnected)
+                OnError("Could not get the scene list from OBS.");
+        }
+        finally
+        {
+            if (_sceneRefresh == refresh)
+                _sceneRefresh = null;
+        }
+    }
+
+    private void CancelSceneRefresh()
+    {
+        _sceneRefresh?.Cancel();
+        _sceneRefresh = null;
     }
 
     private async Task SwitchToScene(string sceneName)
@@ -310,11 +354,18 @@
     {
         InvokeAsync(() =>
         {
+            if (_disposed) return;
             AddLog(connected ? "Connected to OBS" : "Disconnected from OBS");
             if (connected)
             {
                 ErrorMessage = null;
                 _ = RefreshScenes();
+            }
+            else
+            {
+                CancelSceneRefresh();
+                Scenes.Clear();
+                CurrentScene = null;
             }
             StateHasChanged();
         });
@@ -357,6 +408,8 @@
 
     public void Dispose()
     {
+        _disposed = true;
+        CancelSceneRefresh();
         ObsService.ConnectionStateChanged -= OnConnectionStateChanged;
         ObsService.ErrorOccurred -= OnError;
         ObsService.StatusMessage -= OnStatusMessage;

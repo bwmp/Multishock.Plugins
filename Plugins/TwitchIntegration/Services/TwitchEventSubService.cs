@@ -1,16 +1,41 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
+using MultiShock.Plugins.Shared;
 using TwitchIntegration.Models;
 
 namespace TwitchIntegration.Services;
 
-public class TwitchEventSubService : IAsyncDisposable
+public partial class TwitchEventSubService : IAsyncDisposable
 {
+    [JsonSerializable(typeof(TokenValidationResponse))]
+    [JsonSerializable(typeof(TwitchWebSocketMessage))]
+    [JsonSerializable(typeof(NotificationPayload))]
+    [JsonSerializable(typeof(WelcomePayload))]
+    [JsonSerializable(typeof(ReconnectPayload))]
+    [JsonSerializable(typeof(CheerEvent))]
+    [JsonSerializable(typeof(SubscribeEvent))]
+    [JsonSerializable(typeof(SubscriptionGiftEvent))]
+    [JsonSerializable(typeof(SubscriptionMessageEvent))]
+    [JsonSerializable(typeof(FollowEvent))]
+    [JsonSerializable(typeof(HypeTrainBeginEvent))]
+    [JsonSerializable(typeof(HypeTrainProgressEvent))]
+    [JsonSerializable(typeof(HypeTrainEndEvent))]
+    [JsonSerializable(typeof(RaidEvent))]
+    [JsonSerializable(typeof(ChannelPointRedemptionEvent))]
+    [JsonSerializable(typeof(ChatMessageEvent))]
+    [JsonSerializable(typeof(CreateSubscriptionRequest))]
+    private partial class EventJson : JsonSerializerContext;
+
     private readonly HttpClient _httpClient;
     private readonly TwitchAuthService _authService;
     private readonly TwitchPerformanceProfiler _profiler;
+    private readonly SemaphoreSlim _lifecycle = new(1, 1);
+    private readonly object _connectionLock = new();
+    private int _activeHandlers;
+    private TaskCompletionSource? _handlersStopped;
     private ClientWebSocket? _webSocket;
     private CancellationTokenSource? _connectionCts;
     private Task? _receiveTask;
@@ -27,7 +52,10 @@ public class TwitchEventSubService : IAsyncDisposable
     private bool _usesManagedToken;
     private bool _authRejected;
     private CancellationTokenSource? _reconnectCts;
+    private Task _reconnectTask = Task.CompletedTask;
     private int _reconnectLoopActive;
+    private int _disconnecting;
+    private bool _disposed;
 
     private static readonly TimeSpan[] ReconnectDelays =
     [
@@ -107,20 +135,22 @@ public class TwitchEventSubService : IAsyncDisposable
         MissingScopes,
     }
 
-    public async Task<(bool IsValid, string? UserId, string? UserName, string? Error)> ValidateTokenAsync(string oauthToken)
+    public async Task<(bool IsValid, string? UserId, string? UserName, string? Error)> ValidateTokenAsync(
+        string oauthToken, CancellationToken cancellationToken = default)
     {
-        var (problem, userId, userName, error) = await CheckTokenAsync(oauthToken);
+        var (problem, userId, userName, error) = await CheckTokenAsync(oauthToken, cancellationToken);
         return (problem == TokenProblem.None, userId, userName, error);
     }
 
-    private async Task<(TokenProblem Problem, string? UserId, string? UserName, string? Error)> CheckTokenAsync(string oauthToken)
+    private async Task<(TokenProblem Problem, string? UserId, string? UserName, string? Error)> CheckTokenAsync(
+        string oauthToken, CancellationToken cancellationToken = default)
     {
         try
         {
             var request = new HttpRequestMessage(HttpMethod.Get, "https://id.twitch.tv/oauth2/validate");
             request.Headers.Add("Authorization", $"OAuth {oauthToken}");
 
-            var response = await _httpClient.SendAsync(request);
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
             if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
             {
                 return (TokenProblem.Rejected, null, null, "Invalid or expired OAuth token");
@@ -132,7 +162,7 @@ public class TwitchEventSubService : IAsyncDisposable
             }
 
             var content = await response.Content.ReadAsStringAsync();
-            var validation = JsonSerializer.Deserialize<TokenValidationResponse>(content);
+            var validation = JsonSerializer.Deserialize(content, EventJson.Default.TokenValidationResponse);
 
             if (validation == null)
             {
@@ -151,7 +181,7 @@ public class TwitchEventSubService : IAsyncDisposable
 
             return (TokenProblem.None, validation.UserId, validation.Login, null);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             return (TokenProblem.Transient, null, null, $"Token validation failed: {ex.Message}");
         }
@@ -160,19 +190,24 @@ public class TwitchEventSubService : IAsyncDisposable
     // A null token uses the login stored by TwitchAuthService, which is refreshed as it nears expiry.
     public async Task<bool> ConnectAsync(string? oauthToken = null)
     {
-        if (_isConnecting || IsConnected)
-        {
+        if (!_lifecycle.Wait(0))
             return false;
-        }
-
-        _isConnecting = true;
-        _usesManagedToken = oauthToken == null;
-        _oauthToken = oauthToken;
-        _authRejected = false;
-        _useLocalCli = _authService.UseLocalCli;
 
         try
         {
+            lock (_connectionLock)
+            {
+                if (_disposed || _disconnecting > 0 || _webSocket != null)
+                    return false;
+                _connectionCts?.Dispose();
+                _connectionCts = new CancellationTokenSource();
+            }
+            var cancellationToken = _connectionCts.Token;
+            _isConnecting = true;
+            _usesManagedToken = oauthToken == null;
+            _oauthToken = oauthToken;
+            _authRejected = false;
+            _useLocalCli = _authService.UseLocalCli;
             if (_useLocalCli)
             {
                 // The Twitch CLI mock server doesn't check tokens and sends events for any broadcaster.
@@ -181,7 +216,7 @@ public class TwitchEventSubService : IAsyncDisposable
             }
             else
             {
-                var token = await GetTokenForRequestAsync();
+                var token = await GetTokenForRequestAsync(cancellationToken);
                 if (string.IsNullOrEmpty(token))
                 {
                     _authRejected = true;
@@ -189,12 +224,12 @@ public class TwitchEventSubService : IAsyncDisposable
                     return false;
                 }
 
-                var validation = await CheckTokenAsync(token);
+                var validation = await CheckTokenAsync(token, cancellationToken);
                 if (validation.Problem == TokenProblem.Rejected && _usesManagedToken && _authService.CanRefresh &&
-                    await _authService.RefreshAccessTokenAsync())
+                    await _authService.RefreshAccessTokenAsync(cancellationToken))
                 {
-                    token = await GetTokenForRequestAsync() ?? token;
-                    validation = await CheckTokenAsync(token);
+                    token = await GetTokenForRequestAsync(cancellationToken) ?? token;
+                    validation = await CheckTokenAsync(token, cancellationToken);
                 }
 
                 if (validation.Problem != TokenProblem.None)
@@ -218,7 +253,7 @@ public class TwitchEventSubService : IAsyncDisposable
                 ReportStatus($"Authenticated as {validation.UserName}");
             }
 
-            _connectionCts = new CancellationTokenSource();
+            cancellationToken.ThrowIfCancellationRequested();
             _webSocket = new ClientWebSocket();
 
             var websocketUrl = _authService.EventSubWebSocketUrl;
@@ -235,59 +270,123 @@ public class TwitchEventSubService : IAsyncDisposable
             _keepaliveTimer = new Timer(CheckKeepalive, null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(10));
 
             // A connection initiated from Blazor must not run event handlers on its UI context.
-            var cancellationToken = _connectionCts.Token;
             _receiveTask = Task.Run(() => ReceiveMessagesAsync(cancellationToken));
 
             return true;
         }
         catch (Exception ex)
         {
-            ReportError($"Connection failed: {ex.Message}");
+            if (_connectionCts?.IsCancellationRequested != true)
+                ReportError($"Connection failed: {ex.Message}");
             await CloseConnectionAsync();
             return false;
         }
         finally
         {
             _isConnecting = false;
+            _lifecycle.Release();
         }
     }
 
     public async Task DisconnectAsync()
     {
-        _reconnectCts?.Cancel();
-        await CloseConnectionAsync();
+        Task reconnect;
+        lock (_connectionLock)
+        {
+            _disconnecting++;
+            _reconnectCts?.Cancel();
+            _connectionCts?.Cancel();
+            reconnect = _reconnectTask;
+        }
+        try
+        {
+            await reconnect.ConfigureAwait(false);
+            await _lifecycle.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await CloseConnectionAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                _lifecycle.Release();
+            }
+        }
+        finally
+        {
+            lock (_connectionLock)
+            {
+                _reconnectCts?.Dispose();
+                _reconnectCts = null;
+                _disconnecting--;
+            }
+        }
+    }
+
+    // Delayed reactions and automatic replies can outlive their synchronous event handlers.
+    internal void RunSessionTask(Func<CancellationToken, Task> handler)
+    {
+        CancellationToken token;
+        lock (_connectionLock)
+        {
+            if (_disposed || _disconnecting > 0 || _connectionCts?.IsCancellationRequested != false)
+                return;
+            token = _connectionCts.Token;
+            _activeHandlers++;
+        }
+        _ = RunHandlerAsync(handler, token);
+    }
+
+    private async Task RunHandlerAsync(Func<CancellationToken, Task> handler, CancellationToken token)
+    {
+        try
+        {
+            await handler(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            TwitchIntegrationPlugin.Logger?.LogError(ex, "Twitch event handler failed");
+        }
+        finally
+        {
+            lock (_connectionLock)
+            {
+                if (--_activeHandlers == 0)
+                    _handlersStopped?.TrySetResult();
+            }
+        }
     }
 
     private async Task CloseConnectionAsync()
     {
+        if (_connectionCts == null)
+            return;
         _isConnected = false;
-        _keepaliveTimer?.Dispose();
-        _keepaliveTimer = null;
-        var receiveTask = _receiveTask;
         _connectionCts?.Cancel();
-
-        if (_webSocket != null)
-        {
-            try
-            {
-                if (_webSocket.State == WebSocketState.Open)
-                {
-                    await _webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Disconnecting", CancellationToken.None);
-                }
-            }
-            catch { }
-            finally
-            {
-                _webSocket.Dispose();
-                _webSocket = null;
-            }
-        }
-
-        if (receiveTask != null)
-            await receiveTask.ConfigureAwait(false);
+        if (_keepaliveTimer != null)
+            await _keepaliveTimer.DisposeAsync().ConfigureAwait(false);
+        _keepaliveTimer = null;
+        _webSocket?.Abort();
+        if (_receiveTask != null)
+            await _receiveTask.ConfigureAwait(false);
         _receiveTask = null;
-        _connectionCts?.Dispose();
-        _connectionCts = null;
+        lock (_connectionLock)
+        {
+            if (_activeHandlers > 0)
+                _handlersStopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        if (_handlersStopped != null)
+        {
+            await _handlersStopped.Task.ConfigureAwait(false);
+            _handlersStopped = null;
+        }
+        _webSocket?.Dispose();
+        _webSocket = null;
+        lock (_connectionLock)
+        {
+            _connectionCts?.Dispose();
+            _connectionCts = null;
+        }
 
         _sessionId = null;
         _userId = null;
@@ -298,8 +397,7 @@ public class TwitchEventSubService : IAsyncDisposable
 
     private async Task ReceiveMessagesAsync(CancellationToken cancellationToken)
     {
-        var buffer = new byte[8192];
-        var messageBuffer = new StringBuilder();
+        var reader = new WebSocketTextReader();
 
         try
         {
@@ -307,24 +405,15 @@ public class TwitchEventSubService : IAsyncDisposable
             {
                 var webSocket = _webSocket;
                 if (webSocket?.State != WebSocketState.Open) break;
-                var result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken).ConfigureAwait(false);
-
-                if (result.MessageType == WebSocketMessageType.Close)
+                var message = await reader.ReadAsync(webSocket, cancellationToken).ConfigureAwait(false);
+                if (message is null)
                 {
                     ReportStatus("WebSocket closed by server");
                     break;
                 }
 
-                messageBuffer.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
-
-                if (result.EndOfMessage)
-                {
-                    var message = messageBuffer.ToString();
-                    messageBuffer.Clear();
-                    _lastMessageTime = DateTime.UtcNow;
-
-                    await ProcessMessageAsync(message).ConfigureAwait(false);
-                }
+                _lastMessageTime = DateTime.UtcNow;
+                await ProcessMessageAsync(message).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -354,7 +443,7 @@ public class TwitchEventSubService : IAsyncDisposable
         {
             TwitchWebSocketMessage? wsMessage;
             using (_profiler.Measure("EventSub JSON parsing"))
-                wsMessage = JsonSerializer.Deserialize<TwitchWebSocketMessage>(message);
+                wsMessage = JsonSerializer.Deserialize(message, EventJson.Default.TwitchWebSocketMessage);
             if (wsMessage == null) return;
 
             using var timing = _profiler.IsCapturing ? _profiler.Measure($"EventSub: {wsMessage.Metadata.MessageType}") : default;
@@ -376,7 +465,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case "revocation":
-                    var revoked = JsonSerializer.Deserialize<NotificationPayload>(wsMessage.Payload);
+                    var revoked = JsonSerializer.Deserialize(wsMessage.Payload, EventJson.Default.NotificationPayload);
                     ReportError($"Subscription revoked: {revoked?.Subscription.Type} ({revoked?.Subscription.Status})");
                     if (revoked?.Subscription.Status == "authorization_revoked" && _usesManagedToken)
                     {
@@ -384,6 +473,10 @@ public class TwitchEventSubService : IAsyncDisposable
                     }
                     break;
             }
+        }
+        catch (OperationCanceledException) when (_connectionCts?.IsCancellationRequested == true)
+        {
+            // The receive loop is winding down.
         }
         catch (Exception ex)
         {
@@ -393,7 +486,7 @@ public class TwitchEventSubService : IAsyncDisposable
 
     private async Task HandleWelcomeAsync(JsonElement payload)
     {
-        var welcome = JsonSerializer.Deserialize<WelcomePayload>(payload);
+        var welcome = JsonSerializer.Deserialize(payload, EventJson.Default.WelcomePayload);
         if (welcome == null) return;
 
         _sessionId = welcome.Session.Id;
@@ -408,22 +501,33 @@ public class TwitchEventSubService : IAsyncDisposable
         }
         else
         {
-            await SubscribeToEventsAsync();
+            await SubscribeToEventsAsync(_connectionCts!.Token);
         }
 
+        if (_connectionCts!.IsCancellationRequested)
+            return;
         _isConnected = true;
         ConnectionStateChanged?.Invoke(true);
     }
 
     private async Task HandleReconnectAsync(JsonElement payload)
     {
-        var reconnect = JsonSerializer.Deserialize<ReconnectPayload>(payload);
+        var reconnect = JsonSerializer.Deserialize(payload, EventJson.Default.ReconnectPayload);
         if (reconnect?.Session.ReconnectUrl == null) return;
 
         ReportStatus("Reconnecting to new URL…");
 
         var newWebSocket = new ClientWebSocket();
-        await newWebSocket.ConnectAsync(new Uri(reconnect.Session.ReconnectUrl), _connectionCts?.Token ?? CancellationToken.None);
+        try
+        {
+            await newWebSocket.ConnectAsync(new Uri(reconnect.Session.ReconnectUrl), _connectionCts!.Token);
+            _connectionCts.Token.ThrowIfCancellationRequested();
+        }
+        catch
+        {
+            newWebSocket.Dispose();
+            throw;
+        }
 
         var oldSocket = _webSocket;
         _isSessionReconnect = true;
@@ -435,7 +539,7 @@ public class TwitchEventSubService : IAsyncDisposable
 
     private void HandleNotification(TwitchWebSocketMessage wsMessage)
     {
-        var notification = JsonSerializer.Deserialize<NotificationPayload>(wsMessage.Payload);
+        var notification = JsonSerializer.Deserialize(wsMessage.Payload, EventJson.Default.NotificationPayload);
         if (notification == null) return;
 
         var eventType = notification.Subscription.Type;
@@ -446,7 +550,7 @@ public class TwitchEventSubService : IAsyncDisposable
             switch (eventType)
             {
                 case TwitchConstants.EventTypes.Cheer:
-                    var cheer = JsonSerializer.Deserialize<CheerEvent>(eventJson);
+                    var cheer = JsonSerializer.Deserialize(eventJson, EventJson.Default.CheerEvent);
                     if (cheer != null)
                     {
                         ReportStatus($"Cheer: {cheer.UserName} cheered {cheer.Bits} bits");
@@ -455,7 +559,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.Subscribe:
-                    var subscribe = JsonSerializer.Deserialize<SubscribeEvent>(eventJson);
+                    var subscribe = JsonSerializer.Deserialize(eventJson, EventJson.Default.SubscribeEvent);
                     if (subscribe != null)
                     {
                         ReportStatus($"Subscribe: {subscribe.UserName} subscribed (Tier {subscribe.TierNumber})");
@@ -464,7 +568,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.SubscriptionGift:
-                    var gift = JsonSerializer.Deserialize<SubscriptionGiftEvent>(eventJson);
+                    var gift = JsonSerializer.Deserialize(eventJson, EventJson.Default.SubscriptionGiftEvent);
                     if (gift != null)
                     {
                         ReportStatus($"Gift Sub: {gift.UserName} gifted {gift.Total} subs");
@@ -473,7 +577,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.SubscriptionMessage:
-                    var subMessage = JsonSerializer.Deserialize<SubscriptionMessageEvent>(eventJson);
+                    var subMessage = JsonSerializer.Deserialize(eventJson, EventJson.Default.SubscriptionMessageEvent);
                     if (subMessage != null)
                     {
                         ReportStatus($"Resub: {subMessage.UserName} resubscribed for {subMessage.CumulativeMonths} months");
@@ -482,7 +586,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.Follow:
-                    var follow = JsonSerializer.Deserialize<FollowEvent>(eventJson);
+                    var follow = JsonSerializer.Deserialize(eventJson, EventJson.Default.FollowEvent);
                     if (follow != null)
                     {
                         ReportStatus($"Follow: {follow.UserName} followed");
@@ -491,7 +595,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.HypeTrainBegin:
-                    var hypeBegin = JsonSerializer.Deserialize<HypeTrainBeginEvent>(eventJson);
+                    var hypeBegin = JsonSerializer.Deserialize(eventJson, EventJson.Default.HypeTrainBeginEvent);
                     if (hypeBegin != null)
                     {
                         ReportStatus($"Hype train started at level {hypeBegin.Level}");
@@ -500,7 +604,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.HypeTrainProgress:
-                    var hypeProgress = JsonSerializer.Deserialize<HypeTrainProgressEvent>(eventJson);
+                    var hypeProgress = JsonSerializer.Deserialize(eventJson, EventJson.Default.HypeTrainProgressEvent);
                     if (hypeProgress != null)
                     {
                         ReportStatus($"Hype train level {hypeProgress.Level}: {hypeProgress.Progress}/{hypeProgress.Goal}");
@@ -509,7 +613,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.HypeTrainEnd:
-                    var hypeEnd = JsonSerializer.Deserialize<HypeTrainEndEvent>(eventJson);
+                    var hypeEnd = JsonSerializer.Deserialize(eventJson, EventJson.Default.HypeTrainEndEvent);
                     if (hypeEnd != null)
                     {
                         ReportStatus($"Hype train ended at level {hypeEnd.Level}");
@@ -518,7 +622,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.Raid:
-                    var raid = JsonSerializer.Deserialize<RaidEvent>(eventJson);
+                    var raid = JsonSerializer.Deserialize(eventJson, EventJson.Default.RaidEvent);
                     if (raid != null)
                     {
                         ReportStatus($"Raid: {raid.FromBroadcasterUserName} raided with {raid.Viewers} viewers");
@@ -527,7 +631,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.ChannelPointRedemption:
-                    var redemption = JsonSerializer.Deserialize<ChannelPointRedemptionEvent>(eventJson);
+                    var redemption = JsonSerializer.Deserialize(eventJson, EventJson.Default.ChannelPointRedemptionEvent);
                     if (redemption != null)
                     {
                         ReportStatus($"Redemption: {redemption.UserName} redeemed '{redemption.Reward.Title}'");
@@ -536,7 +640,7 @@ public class TwitchEventSubService : IAsyncDisposable
                     break;
 
                 case TwitchConstants.EventTypes.ChatMessage:
-                    var chatMessage = JsonSerializer.Deserialize<ChatMessageEvent>(eventJson);
+                    var chatMessage = JsonSerializer.Deserialize(eventJson, EventJson.Default.ChatMessageEvent);
                     if (chatMessage != null)
                     {
                         Dispatch(OnChatMessage, chatMessage);
@@ -570,19 +674,19 @@ public class TwitchEventSubService : IAsyncDisposable
         }
     }
 
-    private async Task<string?> GetTokenForRequestAsync()
+    private async Task<string?> GetTokenForRequestAsync(CancellationToken cancellationToken)
     {
         if (_usesManagedToken)
         {
-            _oauthToken = await _authService.GetAccessTokenAsync();
+            _oauthToken = await _authService.GetAccessTokenAsync(cancellationToken);
         }
 
         return _oauthToken;
     }
 
-    private async Task SubscribeToEventsAsync()
+    private async Task SubscribeToEventsAsync(CancellationToken cancellationToken)
     {
-        await GetTokenForRequestAsync();
+        await GetTokenForRequestAsync(cancellationToken);
         if (string.IsNullOrEmpty(_sessionId) || string.IsNullOrEmpty(_userId) || (!_useLocalCli && string.IsNullOrEmpty(_oauthToken)))
         {
             return;
@@ -605,11 +709,12 @@ public class TwitchEventSubService : IAsyncDisposable
 
         foreach (var eventType in eventTypes)
         {
-            await SubscribeToEventAsync(eventType);
+            cancellationToken.ThrowIfCancellationRequested();
+            await SubscribeToEventAsync(eventType, cancellationToken);
         }
     }
 
-    private async Task SubscribeToEventAsync(string eventType)
+    private async Task SubscribeToEventAsync(string eventType, CancellationToken cancellationToken)
     {
         if (!TwitchConstants.EventVersions.TryGetValue(eventType, out var version))
         {
@@ -634,7 +739,7 @@ public class TwitchEventSubService : IAsyncDisposable
             }
         };
 
-        var json = JsonSerializer.Serialize(request);
+        var json = JsonSerializer.Serialize(request, EventJson.Default.CreateSubscriptionRequest);
         var content = new StringContent(json, Encoding.UTF8, "application/json");
 
         var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{_authService.HelixApiBaseUrl}/eventsub/subscriptions")
@@ -649,7 +754,7 @@ public class TwitchEventSubService : IAsyncDisposable
 
         try
         {
-            var response = await _httpClient.SendAsync(httpRequest);
+            using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
             if (response.IsSuccessStatusCode)
             {
                 ReportStatus($"Subscribed to {eventType}");
@@ -660,7 +765,7 @@ public class TwitchEventSubService : IAsyncDisposable
                 ReportStatus($"Failed to subscribe to {eventType}: {response.StatusCode} - {errorContent}");
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             ReportError($"Error subscribing to {eventType}: {ex.Message}");
         }
@@ -697,18 +802,18 @@ public class TwitchEventSubService : IAsyncDisposable
 
     public async Task<bool> SendChatMessageAsync(string message, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(_userId) || string.IsNullOrEmpty(await GetTokenForRequestAsync()))
+        if (string.IsNullOrEmpty(_userId) || string.IsNullOrEmpty(await GetTokenForRequestAsync(cancellationToken)))
         {
             return false;
         }
 
         try
         {
-            var requestBody = new
+            var requestBody = new Dictionary<string, string>
             {
-                broadcaster_id = _userId,
-                sender_id = _userId,
-                message = message
+                ["broadcaster_id"] = _userId,
+                ["sender_id"] = _userId,
+                ["message"] = message
             };
 
             var json = JsonSerializer.Serialize(requestBody);
@@ -742,12 +847,17 @@ public class TwitchEventSubService : IAsyncDisposable
 
     private void ScheduleReconnect(string reason)
     {
-        if (Interlocked.Exchange(ref _reconnectLoopActive, 1) == 1) return;
-
+        lock (_connectionLock)
+        {
+            if (_disposed || _disconnecting > 0 || _connectionCts?.IsCancellationRequested != false ||
+                Interlocked.Exchange(ref _reconnectLoopActive, 1) == 1)
+                return;
+            _reconnectCts?.Dispose();
+            _reconnectCts = new CancellationTokenSource();
+            var token = _reconnectCts.Token;
+            _reconnectTask = Task.Run(() => ReconnectLoopAsync(token));
+        }
         ReportError($"{reason}, reconnecting…");
-        var cts = new CancellationTokenSource();
-        _reconnectCts = cts;
-        _ = Task.Run(() => ReconnectLoopAsync(cts.Token));
     }
 
     private async Task ReconnectLoopAsync(CancellationToken cancellationToken)
@@ -760,7 +870,15 @@ public class TwitchEventSubService : IAsyncDisposable
                 await Task.Delay(ReconnectDelays[Math.Min(attempt - 1, ReconnectDelays.Length - 1)], cancellationToken);
                 if (IsConnected || _isConnecting) return;
 
-                await CloseConnectionAsync();
+                await _lifecycle.WaitAsync(cancellationToken);
+                try
+                {
+                    await CloseConnectionAsync();
+                }
+                finally
+                {
+                    _lifecycle.Release();
+                }
                 cancellationToken.ThrowIfCancellationRequested();
 
                 ReportStatus($"Reconnect attempt {attempt}");
@@ -790,7 +908,9 @@ public class TwitchEventSubService : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await DisconnectAsync();
+        lock (_connectionLock)
+            _disposed = true;
+        await DisconnectAsync().ConfigureAwait(false);
         _httpClient.Dispose();
     }
 }

@@ -1,6 +1,5 @@
-using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
+using MultiShock.Plugins.Shared;
 using TwitchIntegration.Models;
 
 namespace TwitchIntegration.Services;
@@ -12,12 +11,14 @@ public class HypeTrainConfigService : IDisposable
     private readonly IPluginHost _pluginHost;
     private readonly IDeviceActions _deviceActions;
     private readonly TwitchEventSubService _eventSubService;
-    private readonly string _configPath;
+    private readonly PluginConfigFile<HypeTrainConfig> _configFile;
     private readonly object _roundRobinLock = new();
     private readonly Dictionary<string, int> _roundRobinIndices = new();
 
     private bool _isDisposed;
     private HypeTrainConfig _config = new();
+
+    public string? ConfigError => _configFile.Error;
 
     public event Action? ConfigChanged;
 
@@ -33,7 +34,7 @@ public class HypeTrainConfigService : IDisposable
         _eventSubService = eventSubService;
 
         var dataPath = _pluginHost.GetPluginDataPath(TwitchIntegrationPlugin.PluginId);
-        _configPath = Path.Combine(dataPath, ConfigFileName);
+        _configFile = new(Path.Combine(dataPath, ConfigFileName), TwitchConfigJson.Default.HypeTrainConfig, TwitchIntegrationPlugin.Logger);
 
         LoadConfig();
 
@@ -84,22 +85,22 @@ public class HypeTrainConfigService : IDisposable
     private void HandleHypeTrainBegin(HypeTrainBeginEvent hypeEvent)
     {
         if (!_config.Enabled) return;
-        _ = ExecuteActionAsync(_config.During, hypeEvent.Level);
+        _eventSubService.RunSessionTask(token => ExecuteActionAsync(_config.During, hypeEvent.Level, token));
     }
 
     private void HandleHypeTrainProgress(HypeTrainProgressEvent hypeEvent)
     {
         if (!_config.Enabled) return;
-        _ = ExecuteActionAsync(_config.During, hypeEvent.Level);
+        _eventSubService.RunSessionTask(token => ExecuteActionAsync(_config.During, hypeEvent.Level, token));
     }
 
     private void HandleHypeTrainEnd(HypeTrainEndEvent hypeEvent)
     {
         if (!_config.Enabled) return;
-        _ = ExecuteActionAsync(_config.End, hypeEvent.Level);
+        _eventSubService.RunSessionTask(token => ExecuteActionAsync(_config.End, hypeEvent.Level, token));
     }
 
-    private async Task ExecuteActionAsync(HypeTrainActionConfig action, int level)
+    private async Task ExecuteActionAsync(HypeTrainActionConfig action, int level, CancellationToken cancellationToken)
     {
         if (!action.Enabled) return;
         if (!action.SelectedShockerIds.Any()) return;
@@ -151,7 +152,7 @@ public class HypeTrainConfigService : IDisposable
                 shockerIds: shockerIdInts
             );
 
-            await Task.Delay(1000);
+            await Task.Delay(1000, cancellationToken);
         }
 
         _deviceActions.PerformAction(
@@ -207,38 +208,13 @@ public class HypeTrainConfigService : IDisposable
 
     private void LoadConfig()
     {
-        try
-        {
-            if (File.Exists(_configPath))
-            {
-                var json = File.ReadAllText(_configPath);
-                _config = JsonSerializer.Deserialize<HypeTrainConfig>(json) ?? CreateDefaultConfig();
-            }
-            else
-            {
-                _config = CreateDefaultConfig();
-                SaveConfig();
-            }
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to load hype train config");
-            _config = CreateDefaultConfig();
-        }
+        _config = _configFile.Load(CreateDefaultConfig);
     }
 
     private void SaveConfig()
     {
-        try
-        {
-            var json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_configPath, json);
-            ConfigChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to save hype train config");
-        }
+        _configFile.Save(_config);
+        ConfigChanged?.Invoke();
     }
 
     private static HypeTrainConfig CreateDefaultConfig()

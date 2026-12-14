@@ -159,7 +159,7 @@ public sealed class SetRedeemEnabledNode : IFlowProcessNode
             // Update the reward
             var updateUrl = $"{baseUrl}/channel_points/custom_rewards?broadcaster_id={userId}&id={rewardId}";
 
-            var requestBody = new { is_paused = isPaused };
+            var requestBody = new Dictionary<string, bool> { ["is_paused"] = isPaused };
             var json = JsonSerializer.Serialize(requestBody);
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 

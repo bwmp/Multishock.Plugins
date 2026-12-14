@@ -27,14 +27,7 @@ public partial class ImageConfigService
     {
         lock (_lock)
         {
-            var id = SanitizeId(name);
-            var originalId = id;
-            var counter = 1;
-
-            while (_state.Modules.ContainsKey(id))
-            {
-                id = $"{originalId}-{counter++}";
-            }
+            var id = GetUniqueModuleId(SanitizeId(name));
 
             var module = new DetectionModule
             {
@@ -48,7 +41,7 @@ public partial class ImageConfigService
             Directory.CreateDirectory(modulePath);
 
             _state.Modules[id] = module;
-            SaveConfig();
+            SaveConfig(id);
 
             return module;
         }
@@ -68,7 +61,7 @@ public partial class ImageConfigService
 
             module.ModifiedAt = DateTime.UtcNow;
             _state.Modules[module.Id] = module;
-            SaveConfig();
+            SaveConfig(module.Id);
         }
     }
 
@@ -90,6 +83,7 @@ public partial class ImageConfigService
                 Directory.Delete(modulePath, true);
             }
 
+            _moduleErrors.Remove(moduleId);
             SaveConfig();
         }
     }
@@ -101,11 +95,12 @@ public partial class ImageConfigService
     {
         lock (_lock)
         {
-            if (_state.Modules.TryGetValue(moduleId, out var module))
+            if (_state.Modules.TryGetValue(moduleId, out var module) &&
+                (module.Enabled != enabled || ConfigError != null))
             {
                 module.Enabled = enabled;
                 module.ModifiedAt = DateTime.UtcNow;
-                SaveConfig();
+                SaveConfig(moduleId);
             }
         }
     }

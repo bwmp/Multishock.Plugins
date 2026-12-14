@@ -1,12 +1,11 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
-using StreamElementsIntegration.Models;
 
-namespace StreamElementsIntegration.Services;
+namespace MultiShock.Plugins.Shared;
 
 /// <summary>
-/// Maps incoming StreamElements events directly to shocker actions (no flow editor required).
+/// Maps incoming events directly to shocker actions (no flow editor required).
 /// Each event type holds a master enable plus one or more keyword-matched <see cref="EventSection"/>s;
 /// on each event it picks the matching section (by keyword) and, for amount-bearing events, the
 /// matching bracket, then runs the action.
@@ -23,11 +22,11 @@ public class ActionConfigService
 
     public event Action? ConfigChanged;
 
-    public ActionConfigService(IPluginHost host, DeviceActionRunner runner, StreamElementsConnectionService connection)
+    public ActionConfigService(IPluginHost host, DeviceActionRunner runner, StreamConnection connection)
     {
         _runner = runner;
 
-        var dataPath = host.GetPluginDataPath(StreamElementsIntegrationPlugin.PluginId);
+        var dataPath = host.GetPluginDataPath(StreamPlugin.PluginId);
         _configPath = Path.Combine(dataPath, ConfigFileName);
 
         LoadConfig();
@@ -46,16 +45,14 @@ public class ActionConfigService
 
     // ----- Event handling -----
 
-    private void HandleEvent(StreamElementsEvent e)
+    private void HandleEvent(StreamEvent e)
     {
         var cfg = Get(e.Type);
         if (!cfg.Enabled) return;
 
-        var info = StreamElementsEventCatalog.All.FirstOrDefault(i => i.Type == e.Type);
+        var info = StreamEventCatalog.All.FirstOrDefault(i => i.Type == e.Type);
 
-        // Keyword matches against the user message and (for redemptions) the redeemed item name.
-        var matchText = $"{e.Message} {e.Item}".Trim();
-        var section = FindMatchingSection(cfg, info, matchText, e.Amount);
+        var section = FindMatchingSection(cfg, info, e.MatchText, e.Amount);
         if (section == null || section.SelectedShockerIds.Count == 0) return;
 
         int intensity;
@@ -127,12 +124,12 @@ public class ActionConfigService
         }
         catch (Exception ex)
         {
-            StreamElementsIntegrationPlugin.Logger?.LogError(ex, "Failed to load actions config");
+            StreamPlugin.Logger?.LogError(ex, "Failed to load actions config");
             _config = new ActionsConfig();
         }
 
         // Ensure every known event type has an entry so the UI can bind to it.
-        foreach (var info in StreamElementsEventCatalog.All)
+        foreach (var info in StreamEventCatalog.All)
         {
             if (!_config.Events.ContainsKey(info.Type))
                 _config.Events[info.Type] = new EventActionConfig { Type = info.Type };
@@ -188,7 +185,7 @@ public class ActionConfigService
         }
         catch (Exception ex)
         {
-            StreamElementsIntegrationPlugin.Logger?.LogError(ex, "Failed to migrate legacy actions config");
+            StreamPlugin.Logger?.LogError(ex, "Failed to migrate legacy actions config");
         }
     }
 
@@ -239,7 +236,7 @@ public class ActionConfigService
             }
             catch (Exception ex)
             {
-                StreamElementsIntegrationPlugin.Logger?.LogError(ex, "Failed to save actions config");
+                StreamPlugin.Logger?.LogError(ex, "Failed to save actions config");
             }
         }
         ConfigChanged?.Invoke();

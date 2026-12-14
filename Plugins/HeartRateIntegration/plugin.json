@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "hotReload": true,
   "id": "com.multishock.heartrateintegration",
   "name": "Heart rate",
   "version": "0.1.0",

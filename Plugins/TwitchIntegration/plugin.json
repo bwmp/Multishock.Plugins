@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "hotReload": true,
   "id": "com.multishock.twitchintegration",
   "name": "Twitch",
   "version": "1.4.0",

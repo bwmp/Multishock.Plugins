@@ -4,8 +4,11 @@ using TwitchIntegration.Models;
 
 namespace TwitchIntegration.Services;
 
-public sealed class LegacyTwitchImportService
+public sealed partial class LegacyTwitchImportService
 {
+    [JsonSerializable(typeof(LegacyRoot))]
+    private partial class ImportJson : JsonSerializerContext;
+
     private readonly CheerConfigService _cheerConfigService;
     private readonly RedeemConfigService _redeemConfigService;
     private readonly SubscriptionConfigService _subscriptionConfigService;
@@ -44,7 +47,7 @@ public sealed class LegacyTwitchImportService
         }
 
         var json = File.ReadAllText(configPath);
-        var legacy = JsonSerializer.Deserialize<LegacyRoot>(json);
+        var legacy = JsonSerializer.Deserialize(json, ImportJson.Default.LegacyRoot);
         if (legacy == null)
         {
             return Task.FromResult(new LegacyImportResult(false, "Could not parse the legacy config.", ""));
@@ -67,6 +70,13 @@ public sealed class LegacyTwitchImportService
         if (autoMessageConfig != null)
         {
             _autoMessageService.ReplaceConfig(autoMessageConfig);
+        }
+
+        if (_cheerConfigService.ConfigError != null || _redeemConfigService.ConfigError != null ||
+            _subscriptionConfigService.ConfigError != null || _followConfigService.ConfigError != null ||
+            _hypeTrainConfigService.ConfigError != null || (autoMessageConfig != null && _autoMessageService.ConfigError != null))
+        {
+            return Task.FromResult(new LegacyImportResult(false, "Some imported Twitch settings could not be saved. Check the file errors above.", ""));
         }
 
         var details = string.Join(Environment.NewLine, new[]

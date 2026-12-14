@@ -14,6 +14,11 @@
 </PageHeader>
 
 <div class="max-w-4xl space-y-4">
+    @if (ConfigService.ConfigError is { } configError)
+    {
+        <Alert Variant="danger">@configError</Alert>
+    }
+
     @if (!ConfigService.Config.Enabled)
     {
         <Alert Variant="neutral">Cheer reactions are off. You can set up sections now; nothing runs until you switch on Enabled. Cheers still reach your flows.</Alert>
@@ -131,8 +136,8 @@
                ConfirmText="Delete section" OnCancel="@(() => PendingRemoval = null)" OnConfirm="ConfirmRemoveSection" />
 
 @code {
-    private string pluginId = TwitchIntegration.TwitchIntegrationPlugin.PluginId;
-    private CheerConfigService ConfigService => PluginServiceLocator.GetRequiredService<CheerConfigService>(pluginId);
+    private static readonly string PluginId = TwitchIntegrationPlugin.PluginId;
+    private CheerConfigService ConfigService { get; } = PluginServiceLocator.GetRequiredService<CheerConfigService>(PluginId);
 
     private HashSet<string> ExpandedSections = new();
     private CheerSection? PendingRemoval;

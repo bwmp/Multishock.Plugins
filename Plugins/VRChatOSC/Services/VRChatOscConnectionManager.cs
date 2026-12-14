@@ -20,7 +20,9 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
     private readonly object _stateLock = new();
 
     private CancellationTokenSource? _loopTokenSource;
+    private CancellationToken _startToken;
     private Task? _loopTask;
+    private int _refreshTransport;
 
     private OSCSender? _sender;
     private OSCReceiver? _receiver;
@@ -34,7 +36,7 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
 
     private bool _isConnecting;
     private bool _isConnected;
-    private bool _isDisposed;
+    private volatile bool _isDisposed;
     private bool _isOscQueryActive;
 
     private IPEndPoint? _activeRemoteEndPoint;
@@ -116,8 +118,7 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
                 return;
             }
 
-            _loopTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _loopTask = Task.Run(() => RunLoopAsync(_loopTokenSource.Token), CancellationToken.None);
+            StartLoop(cancellationToken);
             PublishStatus("VRChat OSC connection manager started");
         }
         finally
@@ -126,51 +127,56 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
         }
     }
 
-    public async Task StopAsync()
+    private void StartLoop(CancellationToken cancellationToken)
+    {
+        _startToken = cancellationToken;
+        _loopTokenSource?.Dispose();
+        _loopTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var token = _loopTokenSource.Token;
+        _loopTask = Task.Run(() => RunLoopAsync(token), CancellationToken.None);
+    }
+
+    public Task StopAsync() => StopLoopAsync(restart: false);
+
+    public Task ReconnectAsync() => StopLoopAsync(restart: true);
+
+    private async Task StopLoopAsync(bool restart)
     {
         await _lifecycleLock.WaitAsync();
 
         try
         {
-            if (_loopTokenSource != null)
+            var wasRunning = IsRunning;
+            try
             {
-                await _loopTokenSource.CancelAsync();
-                _loopTokenSource.Dispose();
-                _loopTokenSource = null;
-            }
-
-            if (_loopTask != null)
-            {
-                try
-                {
+                if (_loopTokenSource != null)
+                    await _loopTokenSource.CancelAsync();
+                if (_loopTask != null)
                     await _loopTask;
-                }
-                catch (OperationCanceledException)
-                {
-                }
+            }
+            catch (OperationCanceledException) when (_loopTokenSource?.IsCancellationRequested == true) { }
+            finally
+            {
+                _loopTask = null;
+                _loopTokenSource?.Dispose();
+                _loopTokenSource = null;
+                try { await DisconnectTransportAsync(); }
                 finally
                 {
-                    _loopTask = null;
+                    _activeReceivePort = null;
+                    await StopOscQueryAsync();
                 }
             }
 
-            await DisconnectTransportAsync();
-            await StopOscQueryAsync();
-            _activeReceivePort = null;
-
-            PublishStatus("VRChat OSC connection manager stopped");
+            if (restart && wasRunning && !_isDisposed && !_startToken.IsCancellationRequested)
+                StartLoop(_startToken);
+            else
+                PublishStatus("VRChat OSC connection manager stopped");
         }
         finally
         {
             _lifecycleLock.Release();
         }
-    }
-
-    public async Task ReconnectAsync()
-    {
-        _activeReceivePort = null;
-        await DisconnectTransportAsync();
-        await StopOscQueryAsync();
     }
 
     public async Task<OscSendResult> SendMessageAsync(string address, IReadOnlyList<object?> arguments, CancellationToken cancellationToken = default)
@@ -206,6 +212,8 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
 
         try
         {
+            if (_isDisposed || !ReferenceEquals(sender, _sender))
+                return new OscSendResult(false, "OSC is not connected", arguments.Count);
             sender.Send(new OSCMessage(normalizedAddress, arguments.ToArray()));
             return new OscSendResult(true, string.Empty, arguments.Count);
         }
@@ -213,7 +221,7 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
         {
             LastError = ex.Message;
             PublishError($"OSC send failed: {ex.Message}");
-            await DisconnectTransportAsync();
+            Interlocked.Exchange(ref _refreshTransport, 1);
             return new OscSendResult(false, ex.Message, arguments.Count);
         }
         finally
@@ -236,6 +244,8 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
                     continue;
                 }
 
+                if (Interlocked.Exchange(ref _refreshTransport, 0) != 0)
+                    await DisconnectTransportAsync();
                 await EnsureOscQueryStateAsync(cancellationToken);
 
                 if (!IsConnected)
@@ -302,30 +312,25 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
                 }
             }
 
-            var mdns = new MulticastService
+            _oscQueryServer = queryServer;
+            _mdns = new MulticastService
             {
                 UseIpv6 = false
             };
 
-            var serviceDiscovery = new ServiceDiscovery(mdns);
+            _serviceDiscovery = new ServiceDiscovery(_mdns);
 
-            mdns.AnswerReceived += HandleMdnsAnswerReceived;
-            mdns.Start();
+            _mdns.AnswerReceived += HandleMdnsAnswerReceived;
+            _mdns.Start();
 
             var serviceName = BuildOscQueryServiceInstanceName();
-            serviceDiscovery.Advertise(new ServiceProfile(serviceName, OscQueryServiceType, (ushort)queryPort, [advertisedAddress]));
-            serviceDiscovery.Advertise(new ServiceProfile(serviceName, OscServiceType, (ushort)receivePort, [advertisedAddress]));
+            _serviceDiscovery.Advertise(new ServiceProfile(serviceName, OscQueryServiceType, (ushort)queryPort, [advertisedAddress]));
+            _serviceDiscovery.Advertise(new ServiceProfile(serviceName, OscServiceType, (ushort)receivePort, [advertisedAddress]));
 
-            var tokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var queryServerTask = Task.Run(() => RunOscQueryServerLoopAsync(tokenSource.Token), CancellationToken.None);
-            var queryRefreshTask = Task.Run(() => RunOscQueryRefreshLoopAsync(tokenSource.Token), CancellationToken.None);
-
-            _oscQueryServer = queryServer;
-            _mdns = mdns;
-            _serviceDiscovery = serviceDiscovery;
-            _oscQueryTokenSource = tokenSource;
-            _oscQueryServerTask = queryServerTask;
-            _oscQueryRefreshTask = queryRefreshTask;
+            _oscQueryTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var token = _oscQueryTokenSource.Token;
+            _oscQueryServerTask = Task.Run(() => RunOscQueryServerLoopAsync(token), CancellationToken.None);
+            _oscQueryRefreshTask = Task.Run(() => RunOscQueryRefreshLoopAsync(token), CancellationToken.None);
             _oscQueryAdvertisedAddress = advertisedAddress;
             _localOscQueryPort = queryPort;
             _isOscQueryActive = true;
@@ -357,19 +362,17 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
             if (_oscQueryTokenSource != null)
             {
                 await _oscQueryTokenSource.CancelAsync();
-                _oscQueryTokenSource.Dispose();
-                _oscQueryTokenSource = null;
             }
 
             if (_oscQueryServer != null)
             {
                 try
                 {
-                    _oscQueryServer.Stop();
                     _oscQueryServer.Close();
                 }
-                catch
+                catch (HttpListenerException ex)
                 {
+                    PublishError($"OSCQuery listener shutdown failed: {ex.Message}");
                 }
                 finally
                 {
@@ -377,47 +380,33 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
                 }
             }
 
-            if (_oscQueryServerTask != null)
+            try
             {
-                try
-                {
-                    await _oscQueryServerTask;
-                }
-                catch
-                {
-                }
-                finally
-                {
-                    _oscQueryServerTask = null;
-                }
+                await Task.WhenAll(_oscQueryServerTask ?? Task.CompletedTask,
+                    _oscQueryRefreshTask ?? Task.CompletedTask);
             }
-
-            if (_oscQueryRefreshTask != null)
+            catch (OperationCanceledException) when (_oscQueryTokenSource?.IsCancellationRequested == true) { }
+            catch (Exception ex)
             {
-                try
-                {
-                    await _oscQueryRefreshTask;
-                }
-                catch
-                {
-                }
-                finally
-                {
-                    _oscQueryRefreshTask = null;
-                }
+                PublishError($"OSCQuery worker failed while stopping: {ex.Message}");
             }
-
+            _oscQueryServerTask = null;
+            _oscQueryRefreshTask = null;
+            _oscQueryTokenSource?.Dispose();
+            _oscQueryTokenSource = null;
             if (_serviceDiscovery != null)
             {
                 try
                 {
                     _serviceDiscovery.Unadvertise();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    PublishError($"OSCQuery unadvertise failed: {ex.Message}");
                 }
                 finally
                 {
+                    _serviceDiscovery.Dispose();
                     _serviceDiscovery = null;
                 }
             }
@@ -429,11 +418,13 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
                     _mdns.AnswerReceived -= HandleMdnsAnswerReceived;
                     _mdns.Stop();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    PublishError($"OSCQuery discovery shutdown failed: {ex.Message}");
                 }
                 finally
                 {
+                    _mdns.Dispose();
                     _mdns = null;
                 }
             }
@@ -690,7 +681,7 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
                 IsConnected &&
                 ActiveRemotePort != servicePort)
             {
-                _ = DisconnectTransportAsync();
+                Interlocked.Exchange(ref _refreshTransport, 1);
             }
 
             return;
@@ -838,29 +829,26 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
             _activeRemoteEndPoint = null;
         }
 
-        if (receiver != null)
+        try
         {
-            try
-            {
+            if (receiver != null)
                 await receiver.DisconnectAsync();
-            }
-            catch
-            {
-            }
         }
-
-        if (sender != null)
+        catch (SocketException ex) when (OperatingSystem.IsLinux() && ex.SocketErrorCode == SocketError.NotConnected)
         {
-            try
+            // FastOSC calls Shutdown on a bound, unconnected UDP socket. Linux returns ENOTCONN
+            // after the worker stops, and FastOSC still closes the socket in its finally block.
+        }
+        finally
+        {
+            await _sendLock.WaitAsync();
+            try { sender?.Disconnect(); }
+            finally
             {
-                sender.Disconnect();
-            }
-            catch
-            {
+                _sendLock.Release();
+                SetConnectionState(false);
             }
         }
-
-        SetConnectionState(false);
     }
 
     private async Task HandlePacketAsync(IOSCPacket packet)
@@ -1127,8 +1115,6 @@ public sealed class VRChatOscConnectionManager : IAsyncDisposable
 
         _isDisposed = true;
         await StopAsync();
-        _lifecycleLock.Dispose();
-        _sendLock.Dispose();
     }
 }
 

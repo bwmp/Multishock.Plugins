@@ -9,6 +9,11 @@
 </PageHeader>
 
 <div class="max-w-4xl space-y-4">
+    @if (HypeTrainConfigService.ConfigError is { } configError)
+    {
+        <Alert Variant="danger">@configError</Alert>
+    }
+
     @if (!Config.Enabled)
     {
         <Alert Variant="neutral">Hype train reactions are off. You can set up both stages now; nothing runs until you switch on Enabled. Hype trains still reach your flows.</Alert>
@@ -23,7 +28,7 @@
     private bool _endExpanded = true;
 
     private static readonly string PluginId = TwitchIntegrationPlugin.PluginId;
-    private HypeTrainConfigService HypeTrainConfigService => PluginServiceLocator.GetRequiredService<HypeTrainConfigService>(PluginId);
+    private HypeTrainConfigService HypeTrainConfigService { get; } = PluginServiceLocator.GetRequiredService<HypeTrainConfigService>(PluginId);
     private HypeTrainConfig Config => HypeTrainConfigService.Config;
 
     private static readonly Select<string>.SelectOption<string>[] ScalingModeOptions =

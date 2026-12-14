@@ -1,0 +1,7 @@
+<Project>
+    <Import Project="StreamActions.props" />
+    <ItemGroup>
+        <Compile Include="$(MSBuildThisFileDirectory)StreamActions/ActionOptions.cs" Link="Shared/ActionOptions.cs" />
+        <Content Include="$(MSBuildThisFileDirectory)StreamActions/ActionFields.razor;$(MSBuildThisFileDirectory)StreamActions/EventReactionRow.razor;$(MSBuildThisFileDirectory)StreamActions/SummaryChip.razor" Link="Components/Shared/%(Filename)%(Extension)" />
+    </ItemGroup>
+</Project>

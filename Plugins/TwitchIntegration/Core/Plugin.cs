@@ -8,7 +8,7 @@ using TwitchIntegration.Services;
 
 namespace TwitchIntegration;
 
-public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider
+public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider, IAsyncDisposable
 {
     // ========== PLUGIN METADATA ==========
 
@@ -27,6 +27,13 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
 
     // Expose logger to services and nodes
     internal static ILogger? Logger => _logger;
+
+    // Stop incoming events before the provider disposes the individual event handlers.
+    public async ValueTask DisposeAsync()
+    {
+        if (_eventSubService != null)
+            await _eventSubService.DisconnectAsync().ConfigureAwait(false);
+    }
 
     // ========== DEPENDENCY INJECTION ==========
 

@@ -237,6 +237,33 @@ public sealed class HeartRateMonitorTests : IDisposable
     }
 
     [Fact]
+    public async Task UnloadingWaitsForTheConnectionAndAnOutstandingScanToStop()
+    {
+        var session = await ConnectAsync();
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _transport.Scan = async token =>
+        {
+            using var registration = token.Register(() => stopping.TrySetResult());
+            await stopped.Task;
+            token.ThrowIfCancellationRequested();
+            return [];
+        };
+        var scan = _monitor.ScanAsync(CancellationToken.None);
+        var unloading = _monitor.DisposeAsync().AsTask();
+        try
+        {
+            await stopping.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(unloading.IsCompleted);
+        }
+        finally { stopped.TrySetResult(); }
+        await unloading.WaitAsync(TimeSpan.FromSeconds(2));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => scan);
+        Assert.True(session.Stopped.Task.IsCompleted);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => _monitor.ScanAsync(CancellationToken.None));
+    }
+
+    [Fact]
     public async Task DisposeStopsConnectionAndRejectsNewConnections()
     {
         var session = await ConnectAsync();
@@ -267,11 +294,12 @@ public sealed class HeartRateMonitorTests : IDisposable
         public Exception? NextFailure { get; set; }
         public IReadOnlyList<IHeartRateProfile> ScannedProfiles { get; private set; } = [];
         public IHeartRateProfile? ConnectedProfile { get; private set; }
+        public Func<CancellationToken, Task<IReadOnlyList<HeartRateDevice>>>? Scan { get; set; }
 
         public Task<IReadOnlyList<HeartRateDevice>> ScanAsync(IReadOnlyList<IHeartRateProfile> profiles, CancellationToken cancellationToken)
         {
             ScannedProfiles = profiles;
-            return Task.FromResult<IReadOnlyList<HeartRateDevice>>([]);
+            return Scan?.Invoke(cancellationToken) ?? Task.FromResult<IReadOnlyList<HeartRateDevice>>([]);
         }
 
         public async Task RunAsync(HeartRateDevice device, IHeartRateProfile profile, Action connected,

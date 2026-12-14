@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "hotReload": false,
   "id": "com.multishock.speechtotext",
   "name": "Speech to text",
   "version": "1.3.0",

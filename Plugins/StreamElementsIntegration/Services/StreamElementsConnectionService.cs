@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using StreamElementsIntegration.Models;
-using StreamElementsIntegration.Protocol;
 
 namespace StreamElementsIntegration.Services;
 

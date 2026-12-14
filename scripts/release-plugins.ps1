@@ -3,7 +3,7 @@
     Builds each plugin, generates/validates a Manifest v2 plugin.json, packages it as a
     .msplugin (zip) archive, and computes a SHA-256 checksum for the plugin index.
 
-    Usage: .\release-plugins.ps1 [-Plugin "PluginName"] [-SdkVersion "1.12.1"] [-MinAppVersion "4.0.0"]
+    Usage: .\release-plugins.ps1 [-Plugin "PluginName"] [-Platform "linux-x64"] [-MinAppVersion "4.0.0"]
 #>
 
 param(
@@ -42,7 +42,7 @@ function New-PluginManifestV2 {
     $existing = $null
     $existingPath = $ManifestPath
     if (Test-Path $existingPath) {
-        try { $existing = Get-Content $existingPath -Raw | ConvertFrom-Json } catch { }
+        $existing = Get-Content $existingPath -Raw | ConvertFrom-Json -ErrorAction Stop
     }
 
     $description = Get-CsprojProperty $CsprojPath "Description"
@@ -72,12 +72,13 @@ function New-PluginManifestV2 {
     elseif ($existing.minAppVersion) { $manifest.minAppVersion = $existing.minAppVersion }
     if ($SdkVersion)  { $manifest.sdkVersion = $SdkVersion }
     elseif ($existing.sdkVersion) { $manifest.sdkVersion = $existing.sdkVersion }
+    if ($null -ne $existing.hotReload) {
+        if ($existing.hotReload -isnot [bool]) { throw "Manifest 'hotReload' must be a JSON boolean" }
+        $manifest.hotReload = $existing.hotReload
+    }
     $manifest.tags = @($existing.tags | Where-Object { $_ })
-    $platforms = @($existing.platforms | Where-Object { $_ })
-    if ($platforms.Count -eq 0) { $platforms = @("win-x64") }
-    # Assign the array outside an `if` expression. PowerShell enumerates a single-item
-    # array emitted by an expression, which previously serialized this as a JSON string.
-    $manifest.platforms = $platforms
+    # Each release asset contains the binary for only one of the declared build targets.
+    $manifest.platforms = @($Platform)
 
     return $manifest
 }
@@ -179,6 +180,9 @@ Write-Host ""
 
 # Every plugin references the SDK version pinned in Directory.Build.props.
 $sharedSdkVersion = Get-CsprojProperty (Join-Path $PluginsRepoRoot "Directory.Build.props") "PluginSdkVersion"
+if (-not $sharedSdkVersion -or ($SdkVersion -and $SdkVersion -ne $sharedSdkVersion)) {
+    throw "Release metadata must match PluginSdkVersion in Directory.Build.props."
+}
 
 $ReleasedPlugins = @()
 $FailedPlugins = @()
@@ -221,12 +225,9 @@ foreach ($folder in $PluginFolders) {
 
         # Generate + validate Manifest v2, overwriting any legacy plugin.json in the package.
         $pluginId = Get-PluginId -PluginFolder $folder.FullName -PluginName $pluginName
-        $effectiveSdk = if ($SdkVersion) { $SdkVersion } else { $sharedSdkVersion }
         $manifest = New-PluginManifestV2 -PluginName $pluginName -Version $version -CsprojPath $csprojPath `
-            -PluginId $pluginId -SdkVersion $effectiveSdk -MinAppVersion $MinAppVersion `
+            -PluginId $pluginId -SdkVersion $sharedSdkVersion -MinAppVersion $MinAppVersion `
             -ManifestPath (Get-ReleaseManifestPath $folder.FullName)
-
-        if ($Platform -eq "linux-x64") { $manifest.platforms = @($Platform) }
 
         $manifestErrors = Test-PluginManifestV2 -Manifest $manifest
         if ($manifestErrors.Count -gt 0) {
@@ -274,6 +275,9 @@ foreach ($folder in $PluginFolders) {
 
             if ($packagedManifest.platforms -is [string]) {
                 throw "Published package manifest 'platforms' must be a JSON array"
+            }
+            if ($packagedManifest.hotReload -ne $manifest.hotReload) {
+                throw "Published package manifest changed the hot reload setting"
             }
             if (-not ($archive.Entries | Where-Object { $_.FullName -eq $packagedManifest.entryPoint })) {
                 throw "Published package is missing entry point '$($packagedManifest.entryPoint)'"

@@ -33,6 +33,8 @@ public sealed class StreamlabsEvent
     /// <summary>User-supplied message (donation/sub/bits/superchat), if any.</summary>
     public string Message { get; init; } = "";
 
+    internal string MatchText => Message;
+
     /// <summary>
     /// Numeric amount, meaning depends on <see cref="Type"/>:
     /// money for donation/superchat, bits for bits, months for subscription,

@@ -1,10 +1,15 @@
+using System.Text.Json.Serialization;
 using MultiShock.PluginSdk;
 using MultiShock.Plugins.Shared;
 
 namespace OBSIntegration.Services;
 
-public class ObsConfigService
+public partial class ObsConfigService
 {
+    [JsonSourceGenerationOptions(WriteIndented = true)]
+    [JsonSerializable(typeof(ConfigState))]
+    private partial class ConfigJson : JsonSerializerContext;
+
     private const string ConfigFileName = "obs-config.json";
     private const string PasswordSecret = "password";
 
@@ -12,7 +17,7 @@ public class ObsConfigService
     private readonly string _configPath;
     private readonly PluginSecrets _secrets;
 
-    private class ConfigState
+    private sealed record ConfigState
     {
         public string Host { get; set; } = "localhost";
         public int Port { get; set; } = 4455;
@@ -21,7 +26,7 @@ public class ObsConfigService
         public bool AutoConnect { get; set; }
     }
 
-    private readonly ConfigState _state;
+    private ConfigState _state;
 
     public ObsConfigService(IPluginHost pluginHost, IServiceProvider services)
     {
@@ -29,33 +34,34 @@ public class ObsConfigService
         _secrets = new PluginSecrets(services, pluginHost, OBSIntegrationPlugin.PluginId);
         var dataPath = _pluginHost.GetPluginDataPath(OBSIntegrationPlugin.PluginId);
         _configPath = Path.Combine(dataPath, ConfigFileName);
-        _state = PluginConfigFile.LoadOrDefault<ConfigState>(_configPath);
+        _state = PluginConfigFile.LoadOrDefault(_configPath, ConfigJson.Default.ConfigState);
 
         if (_secrets.Import(PasswordSecret, _state.Password))
         {
             _state.Password = null;
-            PluginConfigFile.Save(_configPath, _state);
+            PluginConfigFile.Save(_configPath, _state, ConfigJson.Default.ConfigState);
         }
+    }
+
+    public void SaveConnection(string host, int port, bool autoConnect) =>
+        Save(_state with { Host = host, Port = port, AutoConnect = autoConnect });
+
+    private void Save(ConfigState state)
+    {
+        PluginConfigFile.Save(_configPath, state, ConfigJson.Default.ConfigState);
+        _state = state;
     }
 
     public string Host
     {
         get => _state.Host;
-        set
-        {
-            _state.Host = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { Host = value });
     }
 
     public int Port
     {
         get => _state.Port;
-        set
-        {
-            _state.Port = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { Port = value });
     }
 
     public string? Password
@@ -69,10 +75,6 @@ public class ObsConfigService
     public bool AutoConnect
     {
         get => _state.AutoConnect;
-        set
-        {
-            _state.AutoConnect = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { AutoConnect = value });
     }
 }

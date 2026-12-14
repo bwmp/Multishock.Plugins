@@ -1,0 +1,7 @@
+<Project>
+    <ItemGroup>
+        <Using Include="MultiShock.Plugins.Shared" />
+        <Compile Include="$(MSBuildThisFileDirectory)StreamActions/DeviceActionRunner.cs" Link="Shared/DeviceActionRunner.cs" />
+        <Content Include="$(MSBuildThisFileDirectory)StreamActions/NumberField.razor;$(MSBuildThisFileDirectory)StreamActions/NavButton.razor" Link="Components/Shared/%(Filename)%(Extension)" />
+    </ItemGroup>
+</Project>

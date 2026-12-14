@@ -1,12 +1,7 @@
 using MultiShock.PluginSdk;
 
-namespace TikTokIntegration.Services;
+namespace MultiShock.Plugins.Shared;
 
-/// <summary>
-/// Shared shocker action execution used by all TikTok event handlers:
-/// selection-mode handling (all/random/round-robin), optional warning vibrate,
-/// and parsing of the "deviceId:shockerId" combined identifiers.
-/// </summary>
 public class DeviceActionRunner
 {
     private readonly IDeviceActions _deviceActions;
@@ -82,10 +77,7 @@ public class DeviceActionRunner
 
     private List<string> SelectShockers(string roundRobinKey, List<string> selectedIds, SelectionMode mode)
     {
-        var availableIds = selectedIds
-            .Where(IsShockerLoaded)
-            .ToList();
-
+        var availableIds = selectedIds.Where(IsShockerLoaded).ToList();
         if (availableIds.Count == 0)
         {
             return [];
@@ -111,9 +103,7 @@ public class DeviceActionRunner
 
             currentIndex %= availableIds.Count;
             var result = availableIds[currentIndex];
-
             _roundRobinIndices[key] = (currentIndex + 1) % availableIds.Count;
-
             return result;
         }
     }
@@ -124,7 +114,6 @@ public class DeviceActionRunner
         if (parts.Length != 2) return false;
         if (!int.TryParse(parts[0], out var deviceId)) return false;
         if (!int.TryParse(parts[1], out var shockerId)) return false;
-
         return _deviceActions.IsShockerLoaded(deviceId, shockerId);
     }
 }

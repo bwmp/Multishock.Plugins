@@ -11,6 +11,20 @@ namespace TwitchIntegration.Tests;
 public sealed class TwitchAuthServiceTests
 {
     [Fact]
+    public async Task UnloadCancelsDeviceLoginAndRejectsAnotherAttempt()
+    {
+        using var temp = new TwitchEventSubTests.TemporaryDirectory();
+        using var handler = new PendingDeviceRequest();
+        await using var auth = CreateAuth(temp.Path, handler, out _);
+        var login = auth.AuthenticateAsync();
+        Assert.False(login.IsCompleted);
+        await auth.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(login.IsCompleted);
+        Assert.Null(await login);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => auth.AuthenticateAsync());
+    }
+
+    [Fact]
     public async Task DeviceLoginPollsUntilApprovedAndStoresRefreshableToken()
     {
         using var temp = new TwitchEventSubTests.TemporaryDirectory();
@@ -132,6 +146,12 @@ public sealed class TwitchAuthServiceTests
     {
         Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"),
     };
+
+    private sealed class PendingDeviceRequest : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            new TaskCompletionSource<HttpResponseMessage>().Task.WaitAsync(cancellationToken);
+    }
 
     private sealed class FakeTwitch(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {

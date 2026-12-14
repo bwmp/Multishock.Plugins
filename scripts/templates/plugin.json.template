@@ -1,10 +1,11 @@
 {
   "manifestVersion": 2,
+  "hotReload": true,
   "id": "{{PLUGIN_ID}}",
   "name": "{{DISPLAY_NAME}}",
   "version": "1.0.0",
   "entryPoint": "{{PLUGIN_FOLDER}}.dll",
-  "description": "{{DESCRIPTION}}",
+  "description": {{DESCRIPTION_LITERAL}},
   "sdkVersion": "{{SDK_VERSION}}",
-  "platforms": ["win-x64"]
+  "platforms": ["win-x64", "linux-x64"]
 }

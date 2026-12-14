@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Reflection;
 using MultiShock.PluginSdk;
 using OBSIntegration.Services;
@@ -9,6 +12,69 @@ namespace PortablePlugins.Tests;
 public sealed class ConfigTests : IDisposable
 {
     private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("multishock-plugins-");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ObsUnloadStopsPendingHandshakeOrVersionRequest(bool identified)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var listener = new HttpListener();
+        int port;
+        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+        await using var service = new ObsWebSocketService();
+        var connect = service.ConnectAsync("127.0.0.1", port);
+        var context = await listener.GetContextAsync().WaitAsync(timeout.Token);
+        using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
+        if (identified)
+        {
+            await socket.SendAsync("""{"op":2,"d":{"negotiatedRpcVersion":1}}"""u8.ToArray().AsMemory(),
+                WebSocketMessageType.Text, true, timeout.Token);
+            var request = await socket.ReceiveAsync(new byte[2048].AsMemory(), timeout.Token);
+            Assert.Equal(WebSocketMessageType.Text, request.MessageType);
+            Assert.True(await connect.WaitAsync(timeout.Token));
+        }
+
+        await service.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        Assert.Equal(identified, await connect);
+        Assert.False(service.IsConnecting);
+        Assert.False(service.IsConnected);
+        Assert.False(await service.ConnectAsync("127.0.0.1", port));
+    }
+
+    [Fact]
+    public async Task OscUnloadDrainsQueuedStartsAndReleasesTheReceivePort()
+    {
+        int port;
+        using (var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            port = ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+        var settings = new VRChatOscSettingsService(CreateHost())
+        {
+            OscQueryEnabled = false,
+            UseAnyAvailablePort = false,
+            ReceivePort = port
+        };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        for (var i = 0; i < 12; i++)
+        {
+            await using var manager = new VRChatOscConnectionManager(settings);
+            var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.ConnectionStateChanged += state => { if (state) connected.TrySetResult(); };
+            await manager.StartAsync(timeout.Token);
+            if (i % 2 == 0)
+                await connected.Task.WaitAsync(timeout.Token);
+            await manager.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+            Assert.False(manager.IsRunning);
+            Assert.False(manager.IsConnected);
+            using var rebound = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
+        }
+    }
 
     [Fact]
     public void ObsLoadsAndUpdatesExistingConfig()
@@ -27,6 +93,51 @@ public sealed class ConfigTests : IDisposable
         settings.Port = 4457;
         Assert.Equal(4457, new ObsConfigService(host, services).Port);
         Assert.Equal("fixture", new ObsConfigService(host, services).Password);
+    }
+
+    [Fact]
+    public void FailedObsSaveKeepsTheLastGoodSettingsAndCanBeRetried()
+    {
+        var host = CreateHost();
+        var services = new Services(new FakeSecureStorage());
+        var settings = new ObsConfigService(host, services);
+        settings.SaveConnection("original", 4455, false);
+        var path = Path.Combine(_temp.FullName, "obs-config.json");
+        var backup = path + ".bak";
+        File.Move(path, backup);
+        Directory.CreateDirectory(path);
+
+        var error = Record.Exception(() => settings.SaveConnection("changed", 4456, true));
+        Assert.True(error is IOException or UnauthorizedAccessException);
+        Assert.Equal("original", settings.Host);
+        Assert.Equal(4455, settings.Port);
+        Assert.False(settings.AutoConnect);
+        Assert.Single(_temp.GetFiles());
+
+        Directory.Delete(path);
+        File.Move(backup, path);
+        settings.SaveConnection("changed", 4456, true);
+        var reloaded = new ObsConfigService(host, services);
+        Assert.Equal("changed", reloaded.Host);
+        Assert.Equal(4456, reloaded.Port);
+        Assert.True(reloaded.AutoConnect);
+        Assert.Single(_temp.GetFiles());
+    }
+
+    [Fact]
+    public void FailedOscSaveDoesNotPartiallyApplySettings()
+    {
+        var settings = new VRChatOscSettingsService(CreateHost());
+        Directory.CreateDirectory(Path.Combine(_temp.FullName, "vrchat-osc-config.json"));
+        var error = Record.Exception(() => settings.ApplySettings(new()
+        {
+            ["enabled"] = false,
+            ["sendPort"] = 5000
+        }));
+        Assert.True(error is IOException or UnauthorizedAccessException);
+        Assert.True(settings.Enabled);
+        Assert.Equal(9000, settings.SendPort);
+        Assert.Empty(_temp.GetFiles());
     }
 
     [Fact]

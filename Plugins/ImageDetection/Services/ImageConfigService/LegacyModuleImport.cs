@@ -75,7 +75,7 @@ public partial class ImageConfigService
         }
 
         _state.Modules[moduleId] = importedModule;
-        SaveConfig();
+        SaveConfig(moduleId);
         return importedModule;
     }
 

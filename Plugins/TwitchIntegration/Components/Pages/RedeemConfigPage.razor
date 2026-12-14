@@ -11,6 +11,11 @@
 </PageHeader>
 
 <div class="max-w-4xl space-y-4">
+    @if (RedeemConfigService.ConfigError is { } configError)
+    {
+        <Alert Variant="danger">@configError</Alert>
+    }
+
     @if (!RedeemConfigService.Config.Enabled)
     {
         <Alert Variant="neutral">Channel point reactions are off. You can set up rewards now; nothing runs until you switch on Enabled. Redemptions still reach your flows.</Alert>
@@ -120,7 +125,7 @@
     // Use service locator instead of @inject for plugin-specific services
     // This survives hot-reload where the DI container has stale types
     private static readonly string PluginId = TwitchIntegrationPlugin.PluginId;
-    private RedeemConfigService RedeemConfigService => PluginServiceLocator.GetRequiredService<RedeemConfigService>(PluginId);
+    private RedeemConfigService RedeemConfigService { get; } = PluginServiceLocator.GetRequiredService<RedeemConfigService>(PluginId);
 
     private IReadOnlyList<Tabs.TabItem> RewardTabs => [
         new("all", "All rewards", Badge: RedeemConfigService.Config.Redeems.Count.ToString()),

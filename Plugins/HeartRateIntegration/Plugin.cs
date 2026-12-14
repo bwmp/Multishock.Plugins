@@ -32,7 +32,7 @@ public sealed class HeartRatePlugin : IReloadablePlugin, IPluginRouteProvider, I
 
     public void Initialize(IServiceProvider sp) => _services = sp;
 
-    public void OnUnloading() => _services?.GetService<HeartRateMonitor>()?.Dispose();
+    public void OnUnloading() => _services = null;
 
     public IEnumerable<NavigationItem> GetNavigationItems() =>
     [

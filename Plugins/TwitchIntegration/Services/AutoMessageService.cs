@@ -1,7 +1,7 @@
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
+using MultiShock.Plugins.Shared;
 
 namespace TwitchIntegration.Services;
 
@@ -25,10 +25,12 @@ public sealed partial class AutoMessageService : IDisposable
     private readonly FollowConfigService _followConfigService;
     private readonly RedeemConfigService _redeemConfigService;
     private readonly EventLogService _eventLog;
-    private readonly string _configPath;
+    private readonly PluginConfigFile<AutoMessageConfig> _configFile;
     private readonly Timer _repeatTimer;
 
     private AutoMessageConfig _config = new();
+
+    public string? ConfigError => _configFile.Error;
 
     public event Action? ConfigChanged;
 
@@ -51,11 +53,11 @@ public sealed partial class AutoMessageService : IDisposable
         _eventLog = eventLog;
 
         var dataPath = pluginHost.GetPluginDataPath(TwitchIntegrationPlugin.PluginId);
-        _configPath = Path.Combine(dataPath, ConfigFileName);
+        _configFile = new(Path.Combine(dataPath, ConfigFileName), TwitchConfigJson.Default.AutoMessageConfig, TwitchIntegrationPlugin.Logger);
 
         LoadConfig();
 
-        _repeatTimer = new Timer(_ => _ = SendRepeatingAsync(), null, Timeout.Infinite, Timeout.Infinite);
+        _repeatTimer = new Timer(_ => _eventSubService.RunSessionTask(SendRepeatingAsync), null, Timeout.Infinite, Timeout.Infinite);
 
         _cheerConfigService.AutoMessageActivated += OnAutoMessageActivated;
         _subscriptionConfigService.AutoMessageActivated += OnAutoMessageActivated;
@@ -68,39 +70,14 @@ public sealed partial class AutoMessageService : IDisposable
 
     private void LoadConfig()
     {
-        try
-        {
-            if (File.Exists(_configPath))
-            {
-                var json = File.ReadAllText(_configPath);
-                _config = JsonSerializer.Deserialize<AutoMessageConfig>(json) ?? new AutoMessageConfig();
-                _config.Repeating.IntervalSeconds = ClampInterval(_config.Repeating.IntervalSeconds);
-            }
-            else
-            {
-                _config = new AutoMessageConfig();
-                SaveConfig();
-            }
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to load auto message config");
-            _config = new AutoMessageConfig();
-        }
+        _config = _configFile.Load(static () => new AutoMessageConfig());
+        _config.Repeating.IntervalSeconds = ClampInterval(_config.Repeating.IntervalSeconds);
     }
 
     private void SaveConfig()
     {
-        try
-        {
-            var json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_configPath, json);
-            ConfigChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to save auto message config");
-        }
+        _configFile.Save(_config);
+        ConfigChanged?.Invoke();
     }
 
     #region Settings
@@ -230,20 +207,22 @@ public sealed partial class AutoMessageService : IDisposable
         var template = _config.Get(activation.Trigger);
         if (!template.Enabled || string.IsNullOrWhiteSpace(template.Template)) return;
 
-        _ = SendAsync(Render(template.Template, activation.Values), activation.Trigger.ToString().ToLowerInvariant());
+        _eventSubService.RunSessionTask(token =>
+            SendAsync(Render(template.Template, activation.Values), activation.Trigger.ToString().ToLowerInvariant(), token));
     }
 
-    private Task SendRepeatingAsync()
+    private Task SendRepeatingAsync(CancellationToken cancellationToken)
     {
         if (!_config.Enabled || !_config.Repeating.Enabled) return Task.CompletedTask;
-        return SendRepeatingNowAsync();
+        return SendAsync(RenderRepeating(), "repeating", cancellationToken);
     }
 
-    private async Task<bool> SendAsync(string text, string label)
+    private async Task<bool> SendAsync(string text, string label, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(text) || !_eventSubService.IsConnected) return false;
 
-        var sent = await _eventSubService.SendChatMessageAsync(text);
+        var sent = await _eventSubService.SendChatMessageAsync(text, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (sent)
         {
             _eventLog.AddLog($"Sent {label} chat message");

@@ -5,7 +5,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 using MultiShock.PluginSdk;
+using MultiShock.PluginSdk.JSInterop;
 using TwitchIntegration.Components;
+using TwitchIntegration.Components.Pages;
 using TwitchIntegration.Components.Shared;
 using TwitchIntegration.Services;
 
@@ -13,6 +15,40 @@ namespace TwitchIntegration.Tests;
 
 public sealed class ComponentTests
 {
+    [Fact]
+    public async Task CheerPageShowsFailedAutoSaveAndClearsWarningOnRetry()
+    {
+        using var temp = new TwitchEventSubTests.TemporaryDirectory();
+        var path = Path.Combine(temp.Path, "cheer-config.json");
+        File.WriteAllText(path, """{"Sections":[]}""");
+        var host = System.Reflection.DispatchProxy.Create<IPluginHost, TwitchEventSubTests.HostProxy>();
+        ((TwitchEventSubTests.HostProxy)host).DataPath = temp.Path;
+        var services = new ServiceCollection().AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
+            .AddSingleton<IJSRuntime, NoOpJsRuntime>().AddSingleton(host)
+            .AddSingleton(System.Reflection.DispatchProxy.Create<IDomInterop, TwitchEventSubTests.HostProxy>())
+            .AddSingleton(System.Reflection.DispatchProxy.Create<IDeviceActions, TwitchEventSubTests.HostProxy>());
+        new TwitchIntegrationPlugin().ConfigureServices(services);
+        await using var provider = services.BuildServiceProvider();
+        PluginServiceLocator.RegisterPlugin(TwitchIntegrationPlugin.PluginId, provider);
+        try
+        {
+            await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+            var page = await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<CheerConfigPage>(ParameterView.Empty));
+            var cheer = provider.GetRequiredService<CheerConfigService>();
+            File.Delete(path);
+            Directory.CreateDirectory(path);
+            await renderer.Dispatcher.InvokeAsync(() => cheer.SetEnabled(false));
+            Assert.Contains("Could not save cheer-config.json", await renderer.Dispatcher.InvokeAsync(page.ToHtmlString));
+            Directory.Delete(path);
+            await renderer.Dispatcher.InvokeAsync(() => cheer.SetEnabled(true));
+            Assert.DoesNotContain("Could not save", await renderer.Dispatcher.InvokeAsync(page.ToHtmlString));
+        }
+        finally
+        {
+            PluginServiceLocator.UnregisterPlugin(TwitchIntegrationPlugin.PluginId);
+        }
+    }
+
     [Fact]
     public async Task LogBatchesUpdatesAndProfilerRendersCapturedMeasurements()
     {
@@ -52,6 +88,9 @@ public sealed class ComponentTests
             Assert.DoesNotContain("initial-entry", html);
             Assert.DoesNotContain("burst-entry-949<", html);
             Assert.Contains("burst-entry-950", html);
+
+            // The host can unregister a generation before Blazor disposes its last render tree.
+            PluginServiceLocator.UnregisterPlugin(TwitchIntegrationPlugin.PluginId);
         }
         finally
         {

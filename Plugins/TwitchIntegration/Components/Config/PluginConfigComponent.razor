@@ -15,7 +15,7 @@
 
 @code {
     private static readonly string OwnPluginId = TwitchIntegrationPlugin.PluginId;
-    private TwitchEventSubService TwitchService => PluginServiceLocator.GetRequiredService<TwitchEventSubService>(OwnPluginId);
+    private TwitchEventSubService TwitchService { get; } = PluginServiceLocator.GetRequiredService<TwitchEventSubService>(OwnPluginId);
 
     [Parameter]
     public string? PluginId { get; set; }

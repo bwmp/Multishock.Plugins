@@ -26,6 +26,14 @@
 </PageHeader>
 
 <div class="max-w-4xl space-y-4">
+    @foreach (var error in new[] {
+        AuthService.ConfigError, CheerSettings.ConfigError, SubscriptionSettings.ConfigError,
+        HypeTrainSettings.ConfigError, FollowSettings.ConfigError, AutoMessages.ConfigError, RedeemSettings.ConfigError
+    }.OfType<string>())
+    {
+        <Alert Variant="danger">@error</Alert>
+    }
+
     <div data-guided-setup="twitch-home-connection">
         <Card Title="Connection" Description="Changes save automatically.">
             <SettingRow Label="Account" Description="@AccountDescription">
@@ -203,9 +211,9 @@
     // Use service locator instead of @inject for plugin-specific services
     // This survives hot-reload where the DI container has stale types
     private static readonly string PluginId = TwitchIntegrationPlugin.PluginId;
-    private TwitchEventSubService TwitchService => PluginServiceLocator.GetRequiredService<TwitchEventSubService>(PluginId);
-    private TwitchAuthService AuthService => PluginServiceLocator.GetRequiredService<TwitchAuthService>(PluginId);
-    private LegacyTwitchImportService LegacyImportService => PluginServiceLocator.GetRequiredService<LegacyTwitchImportService>(PluginId);
+    private TwitchEventSubService TwitchService { get; } = PluginServiceLocator.GetRequiredService<TwitchEventSubService>(PluginId);
+    private TwitchAuthService AuthService { get; } = PluginServiceLocator.GetRequiredService<TwitchAuthService>(PluginId);
+    private LegacyTwitchImportService LegacyImportService { get; } = PluginServiceLocator.GetRequiredService<LegacyTwitchImportService>(PluginId);
 
     private string OAuthToken = "";
     private string? ErrorMessage;
@@ -227,7 +235,13 @@
         .Select(node => node.DisplayName)
         .ToArray();
 
-    private EventLogService EventLogService => PluginServiceLocator.GetRequiredService<EventLogService>(PluginId);
+    private EventLogService EventLogService { get; } = PluginServiceLocator.GetRequiredService<EventLogService>(PluginId);
+    private CheerConfigService CheerSettings { get; } = PluginServiceLocator.GetRequiredService<CheerConfigService>(PluginId);
+    private SubscriptionConfigService SubscriptionSettings { get; } = PluginServiceLocator.GetRequiredService<SubscriptionConfigService>(PluginId);
+    private FollowConfigService FollowSettings { get; } = PluginServiceLocator.GetRequiredService<FollowConfigService>(PluginId);
+    private HypeTrainConfigService HypeTrainSettings { get; } = PluginServiceLocator.GetRequiredService<HypeTrainConfigService>(PluginId);
+    private RedeemConfigService RedeemSettings { get; } = PluginServiceLocator.GetRequiredService<RedeemConfigService>(PluginId);
+    private AutoMessageService AutoMessages { get; } = PluginServiceLocator.GetRequiredService<AutoMessageService>(PluginId);
 
     private string? ConnectBlockedReason =>
         IsAuthenticating ? "Finish or cancel the pending Twitch login"
@@ -247,7 +261,7 @@
     {
         get
         {
-            var config = PluginServiceLocator.GetRequiredService<CheerConfigService>(PluginId).Config;
+            var config = CheerSettings.Config;
             var on = config.Sections.Where(s => s.Enabled).ToList();
             return ActionOptions.Summarize(config.Enabled, on.Count, "section", "sections",
                 (on.Count(s => s.SelectedShockerIds.Count == 0), "shockers"),
@@ -259,7 +273,7 @@
     {
         get
         {
-            var config = PluginServiceLocator.GetRequiredService<SubscriptionConfigService>(PluginId).Config;
+            var config = SubscriptionSettings.Config;
             var on = config.Sections.Where(s => s.Enabled).ToList();
             return ActionOptions.Summarize(config.Enabled, on.Count, "tier", "tiers",
                 (on.Count(s => s.SelectedShockerIds.Count == 0), "shockers"),
@@ -271,7 +285,7 @@
     {
         get
         {
-            var config = PluginServiceLocator.GetRequiredService<FollowConfigService>(PluginId).Config;
+            var config = FollowSettings.Config;
             if (!config.Enabled) return ReactionSummary.Off;
             return config.SelectedShockerIds.Count == 0
                 ? new(ReactionStatus.Attention, "No shockers")
@@ -283,7 +297,7 @@
     {
         get
         {
-            var config = PluginServiceLocator.GetRequiredService<HypeTrainConfigService>(PluginId).Config;
+            var config = HypeTrainSettings.Config;
             var on = new[] { config.During, config.End }.Where(s => s.Enabled).ToList();
             return ActionOptions.Summarize(config.Enabled, on.Count, "stage", "stages",
                 (on.Count(s => s.SelectedShockerIds.Count == 0), "shockers"));
@@ -294,7 +308,7 @@
     {
         get
         {
-            var config = PluginServiceLocator.GetRequiredService<RedeemConfigService>(PluginId).Config;
+            var config = RedeemSettings.Config;
             var on = config.Redeems.Where(r => r.Enabled).ToList();
             return ActionOptions.Summarize(config.Enabled, on.Count, "reward", "rewards",
                 (on.Count(r => r.SelectedShockerIds.Count == 0), "shockers"));
@@ -305,7 +319,7 @@
     {
         get
         {
-            var chat = PluginServiceLocator.GetRequiredService<AutoMessageService>(PluginId).Config;
+            var chat = AutoMessages.Config;
             var templates = new[] { chat.Cheer, chat.Redeem, chat.Subscription, chat.GiftSubscription, chat.Follow }
                 .Where(m => m.Enabled).Select(m => m.Template).ToList();
             if (chat.Repeating.Enabled) templates.Add(chat.Repeating.Template);
@@ -319,6 +333,13 @@
         TwitchService.ConnectionStateChanged += OnConnectionStateChanged;
         TwitchService.ErrorOccurred += OnError;
         AuthService.StatusChanged += OnAuthStatusChanged;
+        AuthService.ConfigChanged += OnConfigChanged;
+        CheerSettings.ConfigChanged += OnConfigChanged;
+        SubscriptionSettings.ConfigChanged += OnConfigChanged;
+        HypeTrainSettings.ConfigChanged += OnConfigChanged;
+        FollowSettings.ConfigChanged += OnConfigChanged;
+        AutoMessages.ConfigChanged += OnConfigChanged;
+        RedeemSettings.ConfigChanged += OnConfigChanged;
 
         OAuthToken = AuthService.StoredToken ?? "";
         AutoConnectEnabled = AuthService.AutoConnect;
@@ -545,9 +566,18 @@
         StateHasChanged();
     }
 
+    private void OnConfigChanged() => InvokeAsync(StateHasChanged);
+
     public void Dispose()
     {
+        CheerSettings.ConfigChanged -= OnConfigChanged;
+        SubscriptionSettings.ConfigChanged -= OnConfigChanged;
+        HypeTrainSettings.ConfigChanged -= OnConfigChanged;
+        FollowSettings.ConfigChanged -= OnConfigChanged;
+        AutoMessages.ConfigChanged -= OnConfigChanged;
+        RedeemSettings.ConfigChanged -= OnConfigChanged;
         AuthService.StatusChanged -= OnAuthStatusChanged;
+        AuthService.ConfigChanged -= OnConfigChanged;
         TwitchService.ConnectionStateChanged -= OnConnectionStateChanged;
         TwitchService.ErrorOccurred -= OnError;
     }

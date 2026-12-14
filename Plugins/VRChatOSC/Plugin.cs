@@ -11,7 +11,7 @@ namespace VRChatOSC;
 /// <summary>
 /// OSC send/receive integration for VRChat using FastOSC.
 /// </summary>
-public class VRChatOSCPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider
+public class VRChatOSCPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider
 {
     public const string PluginId = "com.multishock.vrchatosc";
 
@@ -109,6 +109,27 @@ public class VRChatOSCPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvide
     public string? GetStylesheetId() => "vrchatosc-styles";
 
     // ========== NAVIGATION (IPluginRouteProvider) ==========
+
+    public IEnumerable<GuidedSetupDefinition> GetGuidedSetups() =>
+    [
+        new GuidedSetupDefinition(
+            Id: "vrchatosc-setup",
+            Title: "Connect VRChat OSC",
+            Description: "Check the listener and verify that avatar data reaches MultiShock.",
+            StartRoute: "/vrchatosc",
+            Steps:
+            [
+                new GuidedSetupStep("osc-start", "Enable OSC in VRChat",
+                    "Turn on OSC in VRChat. If the listener is stopped, choose Start. If Start is disabled, open Settings, turn on OSC enabled, save and return here.",
+                    "[data-guided-setup='osc-start']", GuidedSetupNextMode.Manual),
+                new GuidedSetupStep("osc-connection", "Check the receive endpoint",
+                    "OSC ready means the listener is open. Check the local receive endpoint and the OSCQuery status. A recent incoming message confirms data is arriving.",
+                    "[data-guided-setup='osc-connection']", GuidedSetupNextMode.Manual),
+                new GuidedSetupStep("osc-received", "Verify incoming messages",
+                    "Change an avatar parameter in VRChat and look for its address and value here. Use that parameter in an Avatar Parameter Changed trigger in Flows.",
+                    "[data-guided-setup='osc-received']", GuidedSetupNextMode.Manual)
+            ])
+    ];
 
     public IEnumerable<NavigationItem> GetNavigationItems() =>
     [

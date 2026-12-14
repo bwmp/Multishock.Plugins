@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using MultiShock.PluginSdk;
 using WebSocketControl.Services;
@@ -13,6 +14,44 @@ namespace WebSocketControl.Tests;
 
 public sealed class WebSocketControlTests
 {
+    [Fact]
+    public async Task RepeatedPluginUnloadsDrainOpenClientsAndReleaseTheSamePort()
+    {
+        using var temp = new TemporaryDirectory();
+        var host = DispatchProxy.Create<IPluginHost, HostProxy>();
+        ((HostProxy)host).DataPath = temp.Path;
+        var devices = DispatchProxy.Create<IDeviceActions, DeviceProxy>();
+        var port = GetFreePort();
+        new WebSocketControlSettings(host).Update(true, port, "test-auth-key");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        for (var i = 0; i < 12; i++)
+        {
+            var plugin = new WebSocketControlPlugin();
+            var services = new ServiceCollection();
+            services.AddSingleton(host);
+            services.AddSingleton(devices);
+            plugin.ConfigureServices(services);
+            await using var provider = services.BuildServiceProvider();
+            plugin.Initialize(provider);
+            var server = provider.GetRequiredService<WebSocketControlServer>();
+            Assert.True(server.IsRunning, server.LastError);
+            using var client = new ClientWebSocket();
+            await client.ConnectAsync(new Uri($"ws://localhost:{port}/"), timeout.Token);
+            await SendAsync(client, """{"cmd":"get_devices","auth_key":"test-auth-key"}""");
+            Assert.Equal("[]", await ReceiveAsync(client));
+            Assert.Equal(1, server.ClientCount);
+
+            plugin.OnUnloading();
+            await provider.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+            Assert.False(server.IsRunning);
+            Assert.Equal(0, server.ClientCount);
+            Assert.Throws<ObjectDisposedException>(() => server.Start());
+        }
+
+        Assert.Empty(((DeviceProxy)devices).Calls);
+    }
+
     [Fact]
     public async Task LegacyCommandsAuthenticateAndTargetTheRequestedShockers()
     {

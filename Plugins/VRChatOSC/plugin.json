@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "hotReload": true,
   "id": "com.multishock.vrchatosc",
   "name": "VRChat OSC",
   "version": "1.3.0",

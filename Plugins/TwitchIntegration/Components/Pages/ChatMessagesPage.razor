@@ -12,6 +12,11 @@
 </PageHeader>
 
 <div class="max-w-4xl space-y-4">
+    @if (AutoMessages.ConfigError is { } configError)
+    {
+        <Alert Variant="danger">@configError</Alert>
+    }
+
     @if (!Config.Enabled)
     {
         <Alert Variant="neutral">Chat messages are off. You can write messages now; nothing is posted until you switch on Enabled.</Alert>
@@ -65,9 +70,9 @@
 
 @code {
     private static readonly string PluginId = TwitchIntegrationPlugin.PluginId;
-    private AutoMessageService AutoMessages => PluginServiceLocator.GetRequiredService<AutoMessageService>(PluginId);
-    private TwitchEventSubService TwitchService => PluginServiceLocator.GetRequiredService<TwitchEventSubService>(PluginId);
-    private CheerConfigService CheerConfig => PluginServiceLocator.GetRequiredService<CheerConfigService>(PluginId);
+    private AutoMessageService AutoMessages { get; } = PluginServiceLocator.GetRequiredService<AutoMessageService>(PluginId);
+    private TwitchEventSubService TwitchService { get; } = PluginServiceLocator.GetRequiredService<TwitchEventSubService>(PluginId);
+    private CheerConfigService CheerConfig { get; } = PluginServiceLocator.GetRequiredService<CheerConfigService>(PluginId);
 
     private AutoMessageConfig Config => AutoMessages.Config;
 

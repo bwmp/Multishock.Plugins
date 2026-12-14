@@ -4,12 +4,24 @@
 @using MultiShock.PluginSdk.Components
 @using VRChatOSC.Services
 @implements IDisposable
+@inject IPluginHost PluginHost
 @inject NavigationManager Navigation
 
 <div class="space-y-4">
     <PageHeader Title="VRChat OSC" Icon="radio" Description="Send OSC messages and use incoming avatar parameters in flows.">
         <Meta><span class="chip @(HasConnectionError ? "chip-danger" : ConnectionManager.IsConnected ? "chip-ok" : ConnectionManager.IsConnecting ? "chip-info" : "chip-neutral")" role="status"><span class="status-dot @(HasConnectionError ? "bg-app-danger" : ConnectionManager.IsConnected ? "bg-app-success" : ConnectionManager.IsConnecting ? "bg-app-info" : "bg-app-subtle")"></span> @(HasConnectionError ? "Error" : ConnectionManager.IsConnected ? "OSC ready" : ConnectionManager.IsConnecting ? "Starting…" : "Stopped")</span></Meta>
-        <Actions><Button Text="Settings" Icon="settings" Variant="ghost" OnClick="OpenSettings" />@if (ConnectionManager.IsRunning) { <Button Text="Stop" Variant="secondary" OnClick="Stop" /> } else { <Button Text="Start" Disabled="@(!Settings.Enabled)" Title="@(!Settings.Enabled ? "Turn on OSC enabled in Settings and save first" : null)" OnClick="Start" /> }</Actions>
+        <Actions>
+            <Button Text="Guided setup" Icon="route" Variant="ghost" Size="sm" OnClick="@(() => PluginHost.StartPluginGuidedSetup(VRChatOSCPlugin.PluginId))" />
+            <Button Text="Settings" Icon="settings" Variant="ghost" OnClick="OpenSettings" />
+            @if (ConnectionManager.IsRunning)
+            {
+                <Button data-guided-setup="osc-start" Text="Stop" Variant="secondary" OnClick="Stop" />
+            }
+            else
+            {
+                <Button data-guided-setup="osc-start" Text="Start" Disabled="@(!Settings.Enabled)" Title="@(!Settings.Enabled ? "Turn on OSC enabled in Settings and save first" : null)" OnClick="Start" />
+            }
+        </Actions>
     </PageHeader>
 <div class="max-w-4xl space-y-4">
 
@@ -21,7 +33,7 @@
 
     @if (!Settings.Enabled) { <p class="text-sm text-app-muted">Turn on OSC enabled in <a class="text-app-primary" href="@($"settings/plugins?open={PluginIdValue}")">Settings</a> and save to make Start available.</p> }
     <Card Title="Connection" Description="OSC ready means the UDP transport is open; it does not confirm that VRChat is receiving messages.">
-        <dl class="space-y-2 text-sm">
+        <dl class="space-y-2 text-sm" data-guided-setup="osc-connection">
             @if (ConnectionManager.IsConnected) { <div class="flex flex-wrap gap-2"><dt class="w-44 text-app-muted">Local receive endpoint</dt><dd class="break-all">@Settings.ReceiveBindHost:@ConnectionManager.LocalReceivePort (UDP)</dd></div> }
             <div class="flex flex-wrap gap-2"><dt class="w-44 text-app-muted">Last incoming message</dt><dd>@LastMessageText</dd></div>
             <div class="flex flex-wrap gap-2"><dt class="w-44 text-app-muted">Active send target</dt><dd class="break-all">@ConnectionManager.ActiveRemoteHost:@ConnectionManager.ActiveRemotePort</dd></div>
@@ -60,11 +72,11 @@
 
         @if (ReceivedMessages.Count == 0)
         {
-            <div class="py-2 text-sm text-app-muted"><p>No OSC messages yet</p><p class="text-xs text-app-subtle">@(ConnectionManager.IsConnected ? "Enable OSC in VRChat and change an avatar parameter to send a message here." : "Start OSC and enable OSC in VRChat to receive avatar parameters.")</p></div>
+            <div data-guided-setup="osc-received" class="py-2 text-sm text-app-muted"><p>No OSC messages yet</p><p class="text-xs text-app-subtle">@(ConnectionManager.IsConnected ? "Enable OSC in VRChat and change an avatar parameter to send a message here." : "Start OSC and enable OSC in VRChat to receive avatar parameters.")</p></div>
         }
         else
         {
-            <div class="space-y-1 max-h-80 overflow-y-auto">
+            <div data-guided-setup="osc-received" class="space-y-1 max-h-80 overflow-y-auto">
                 @foreach (var message in ReceivedMessages.TakeLast(150).Reverse())
                 {
                     <div class="text-sm">
@@ -84,9 +96,9 @@
     private void OpenSettings() => Navigation.NavigateTo($"settings/plugins?open={PluginIdValue}");
     private static readonly string PluginIdValue = VRChatOSCPlugin.PluginId;
 
-    private VRChatOscSettingsService Settings => PluginServiceLocator.GetRequiredService<VRChatOscSettingsService>(PluginIdValue);
+    private VRChatOscSettingsService Settings { get; } = PluginServiceLocator.GetRequiredService<VRChatOscSettingsService>(PluginIdValue);
 
-    private VRChatOscConnectionManager ConnectionManager =>
+    private VRChatOscConnectionManager ConnectionManager { get; } =
         PluginServiceLocator.GetRequiredService<VRChatOscConnectionManager>(PluginIdValue);
 
     private readonly List<OscReceivedMessage> ReceivedMessages = [];

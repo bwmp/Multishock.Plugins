@@ -6,4 +6,5 @@
     <ItemGroup>
         <Compile Include="../../Shared/PluginSecrets.cs" Link="Shared/PluginSecrets.cs" />
     </ItemGroup>
+    <Import Project="../../Shared/EventReactions.props" />
 </Project>

@@ -2,7 +2,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
-namespace StreamElementsIntegration.Protocol;
+namespace MultiShock.Plugins.Shared;
 
 /// <summary>
 /// Minimal hand-rolled Socket.IO (Engine.IO v3) client over <see cref="ClientWebSocket"/>.
@@ -69,24 +69,18 @@ public sealed class SocketIoClient : IDisposable
 
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
-        var buffer = new byte[16 * 1024];
-        var sb = new StringBuilder();
+        var reader = new WebSocketTextReader();
         try
         {
             while (!ct.IsCancellationRequested && _ws!.State == WebSocketState.Open)
             {
-                var result = await _ws.ReceiveAsync(buffer, ct);
-                if (result.MessageType == WebSocketMessageType.Close)
+                var frame = await reader.ReadAsync(_ws, ct);
+                if (frame is null)
                 {
-                    Disconnected?.Invoke($"Server closed the connection ({result.CloseStatus})");
+                    Disconnected?.Invoke($"Server closed the connection ({_ws.CloseStatus})");
                     return;
                 }
 
-                sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
-                if (!result.EndOfMessage) continue;
-
-                var frame = sb.ToString();
-                sb.Clear();
                 HandleFrame(frame, ct);
             }
         }

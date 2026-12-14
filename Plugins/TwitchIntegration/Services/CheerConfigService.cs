@@ -1,6 +1,5 @@
-using System.Text.Json;
-using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
+using MultiShock.Plugins.Shared;
 using TwitchIntegration.Models;
 
 namespace TwitchIntegration.Services;
@@ -13,13 +12,15 @@ public class CheerConfigService
     private readonly IDeviceActions _deviceActions;
     private readonly TwitchEventSubService _eventSubService;
     private readonly TwitchTriggerManager _triggerManager;
-    private readonly string _configPath;
+    private readonly PluginConfigFile<CheerConfig> _configFile;
 
     // Round-robin state: tracks current index per section
     private readonly Dictionary<string, int> _roundRobinIndices = [];
     private readonly object _roundRobinLock = new();
 
     private CheerConfig _config = new();
+
+    public string? ConfigError => _configFile.Error;
 
     public event Action? ConfigChanged;
 
@@ -39,7 +40,7 @@ public class CheerConfigService
         _triggerManager = triggerManager;
 
         var dataPath = _pluginHost.GetPluginDataPath(TwitchIntegrationPlugin.PluginId);
-        _configPath = Path.Combine(dataPath, ConfigFileName);
+        _configFile = new(Path.Combine(dataPath, ConfigFileName), TwitchConfigJson.Default.CheerConfig, TwitchIntegrationPlugin.Logger);
 
         LoadConfig();
 
@@ -48,38 +49,14 @@ public class CheerConfigService
 
     public void LoadConfig()
     {
-        try
-        {
-            if (File.Exists(_configPath))
-            {
-                var json = File.ReadAllText(_configPath);
-                _config = JsonSerializer.Deserialize<CheerConfig>(json) ?? CreateDefaultConfig();
-            }
-            else
-            {
-                _config = CreateDefaultConfig();
-                SaveConfig();
-            }
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to load cheer config");
-            _config = CreateDefaultConfig();
-        }
+        _config = _configFile.Load(CreateDefaultConfig, config =>
+            config.Sections.All(section => section != null && section.Brackets.All(bracket => bracket != null)));
     }
 
     public void SaveConfig()
     {
-        try
-        {
-            var json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_configPath, json);
-            ConfigChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to save cheer config");
-        }
+        _configFile.Save(_config);
+        ConfigChanged?.Invoke();
     }
 
     public void ReplaceConfig(CheerConfig config)
@@ -128,7 +105,7 @@ public class CheerConfigService
         var bracket = FindMatchingBracket(matchedSection, cheerEvent.Bits);
         if (bracket == null) return;
 
-        _ = ExecuteActionAsync(matchedSection, bracket);
+        _eventSubService.RunSessionTask(token => ExecuteActionAsync(matchedSection, bracket, token));
 
         if (matchedSection.SelectedShockerIds.Count > 0)
         {
@@ -201,7 +178,7 @@ public class CheerConfigService
         }
     }
 
-    private async Task ExecuteActionAsync(CheerSection sec, CheerBracket bracket)
+    private async Task ExecuteActionAsync(CheerSection sec, CheerBracket bracket, CancellationToken cancellationToken)
     {
         if (!sec.SelectedShockerIds.Any()) return;
 
@@ -240,7 +217,7 @@ public class CheerConfigService
                 shockerIds: shockerIdInts
             );
 
-            await Task.Delay(1000);
+            await Task.Delay(1000, cancellationToken);
         }
 
         _deviceActions.PerformAction(

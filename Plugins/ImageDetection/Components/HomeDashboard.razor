@@ -300,7 +300,15 @@
     {
         if (string.IsNullOrWhiteSpace(NewModuleName)) return;
 
-        ConfigService.CreateModule(NewModuleName, NewModuleDescription ?? string.Empty);
+        try
+        {
+            ConfigService.CreateModule(NewModuleName, NewModuleDescription ?? string.Empty);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            PluginHost.ShowErrorToast("Could not create module", "Check the modules folder permissions and disk space, then try again.");
+            return;
+        }
         ShowNewModuleDialog = false;
         LoadData();
     }
@@ -313,7 +321,8 @@
         var module = ConfigService.ImportModule(path);
         if (module != null)
         {
-            PluginHost.ShowSuccessToast("Module imported", $"Imported \"{module.Name}\" with {Plural(module.Images.Count, "target", "targets")}");
+            if (ConfigService.ConfigError == null)
+                PluginHost.ShowSuccessToast("Module imported", $"Imported \"{module.Name}\" with {Plural(module.Images.Count, "target", "targets")}");
             LoadData();
         }
         else

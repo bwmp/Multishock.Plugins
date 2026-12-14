@@ -1,16 +1,21 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using MultiShock.PluginSdk;
 using MultiShock.Plugins.Shared;
 
 namespace VRChatOSC.Services;
 
-public class VRChatOscSettingsService
+public partial class VRChatOscSettingsService
 {
+    [JsonSourceGenerationOptions(WriteIndented = true)]
+    [JsonSerializable(typeof(ConfigState))]
+    private partial class ConfigJson : JsonSerializerContext;
+
     private const string ConfigFileName = "vrchat-osc-config.json";
 
     private readonly string _configPath;
 
-    private class ConfigState
+    private sealed record ConfigState
     {
         public bool Enabled { get; set; } = true;
 
@@ -39,213 +44,168 @@ public class VRChatOscSettingsService
         public int ReceiveBufferSize { get; set; } = 8192;
     }
 
-    private readonly ConfigState _state;
+    private ConfigState _state;
 
     public VRChatOscSettingsService(IPluginHost pluginHost)
     {
         var dataPath = pluginHost.GetPluginDataPath(VRChatOSCPlugin.PluginId);
         _configPath = Path.Combine(dataPath, ConfigFileName);
-        _state = PluginConfigFile.LoadOrDefault<ConfigState>(_configPath);
+        _state = PluginConfigFile.LoadOrDefault(_configPath, ConfigJson.Default.ConfigState);
     }
 
     public bool Enabled
     {
         get => _state.Enabled;
-        set
-        {
-            _state.Enabled = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { Enabled = value });
     }
 
     public bool AutoStart
     {
         get => _state.AutoStart;
-        set
-        {
-            _state.AutoStart = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { AutoStart = value });
     }
 
     public string RemoteHost
     {
         get => string.IsNullOrWhiteSpace(_state.RemoteHost) ? "127.0.0.1" : _state.RemoteHost;
-        set
-        {
-            _state.RemoteHost = string.IsNullOrWhiteSpace(value) ? "127.0.0.1" : value.Trim();
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { RemoteHost = string.IsNullOrWhiteSpace(value) ? "127.0.0.1" : value.Trim() });
     }
 
     public bool UseAnyAvailablePort
     {
         get => _state.UseAnyAvailablePort;
-        set
-        {
-            _state.UseAnyAvailablePort = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { UseAnyAvailablePort = value });
     }
 
     public bool OscQueryEnabled
     {
         get => _state.OscQueryEnabled;
-        set
-        {
-            _state.OscQueryEnabled = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { OscQueryEnabled = value });
     }
 
     public bool PreferOscQueryDiscoveredEndpoint
     {
         get => _state.PreferOscQueryDiscoveredEndpoint;
-        set
-        {
-            _state.PreferOscQueryDiscoveredEndpoint = value;
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { PreferOscQueryDiscoveredEndpoint = value });
     }
 
     public string OscQueryClientName
     {
         get => string.IsNullOrWhiteSpace(_state.OscQueryClientName) ? "VRChat-Client" : _state.OscQueryClientName;
-        set
-        {
-            _state.OscQueryClientName = string.IsNullOrWhiteSpace(value) ? "VRChat-Client" : value.Trim();
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { OscQueryClientName = string.IsNullOrWhiteSpace(value) ? "VRChat-Client" : value.Trim() });
     }
 
     public int OscQueryRefreshIntervalMs
     {
         get => Math.Clamp(_state.OscQueryRefreshIntervalMs, 500, 30000);
-        set
-        {
-            _state.OscQueryRefreshIntervalMs = Math.Clamp(value, 500, 30000);
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { OscQueryRefreshIntervalMs = Math.Clamp(value, 500, 30000) });
     }
 
     public int SendPort
     {
         get => Math.Clamp(_state.SendPort, 1, 65535);
-        set
-        {
-            _state.SendPort = Math.Clamp(value, 1, 65535);
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { SendPort = Math.Clamp(value, 1, 65535) });
     }
 
     public string ReceiveBindHost
     {
         get => string.IsNullOrWhiteSpace(_state.ReceiveBindHost) ? "127.0.0.1" : _state.ReceiveBindHost;
-        set
-        {
-            _state.ReceiveBindHost = string.IsNullOrWhiteSpace(value) ? "127.0.0.1" : value.Trim();
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { ReceiveBindHost = string.IsNullOrWhiteSpace(value) ? "127.0.0.1" : value.Trim() });
     }
 
     public int ReceivePort
     {
         get => Math.Clamp(_state.ReceivePort, 1, 65535);
-        set
-        {
-            _state.ReceivePort = Math.Clamp(value, 1, 65535);
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { ReceivePort = Math.Clamp(value, 1, 65535) });
     }
 
     public int ReconnectDelayMs
     {
         get => Math.Clamp(_state.ReconnectDelayMs, 250, 30000);
-        set
-        {
-            _state.ReconnectDelayMs = Math.Clamp(value, 250, 30000);
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { ReconnectDelayMs = Math.Clamp(value, 250, 30000) });
     }
 
     public int ReceiveBufferSize
     {
         get => Math.Clamp(_state.ReceiveBufferSize, 256, 65535);
-        set
-        {
-            _state.ReceiveBufferSize = Math.Clamp(value, 256, 65535);
-            PluginConfigFile.Save(_configPath, _state);
-        }
+        set => Save(_state with { ReceiveBufferSize = Math.Clamp(value, 256, 65535) });
     }
 
     public void ApplySettings(Dictionary<string, object?> settings)
     {
+        var state = _state with { };
         if (TryGetValue(settings, "enabled", out bool enabled))
         {
-            _state.Enabled = enabled;
+            state.Enabled = enabled;
         }
 
         if (TryGetValue(settings, "autoStart", out bool autoStart))
         {
-            _state.AutoStart = autoStart;
+            state.AutoStart = autoStart;
         }
 
         if (TryGetValue(settings, "useAnyAvailablePort", out bool useAnyAvailablePort))
         {
-            _state.UseAnyAvailablePort = useAnyAvailablePort;
+            state.UseAnyAvailablePort = useAnyAvailablePort;
         }
 
         if (TryGetValue(settings, "oscQueryEnabled", out bool oscQueryEnabled))
         {
-            _state.OscQueryEnabled = oscQueryEnabled;
+            state.OscQueryEnabled = oscQueryEnabled;
         }
 
         if (TryGetValue(settings, "preferOscQueryDiscoveredEndpoint", out bool preferOscQueryDiscoveredEndpoint))
         {
-            _state.PreferOscQueryDiscoveredEndpoint = preferOscQueryDiscoveredEndpoint;
+            state.PreferOscQueryDiscoveredEndpoint = preferOscQueryDiscoveredEndpoint;
         }
 
         if (TryGetValue(settings, "oscQueryClientName", out string? oscQueryClientName) && !string.IsNullOrWhiteSpace(oscQueryClientName))
         {
-            _state.OscQueryClientName = oscQueryClientName.Trim();
+            state.OscQueryClientName = oscQueryClientName.Trim();
         }
 
         if (TryGetValue(settings, "oscQueryRefreshIntervalMs", out int oscQueryRefreshIntervalMs))
         {
-            _state.OscQueryRefreshIntervalMs = Math.Clamp(oscQueryRefreshIntervalMs, 500, 30000);
+            state.OscQueryRefreshIntervalMs = Math.Clamp(oscQueryRefreshIntervalMs, 500, 30000);
         }
 
         if (TryGetValue(settings, "remoteHost", out string? remoteHost) && !string.IsNullOrWhiteSpace(remoteHost))
         {
-            _state.RemoteHost = remoteHost.Trim();
+            state.RemoteHost = remoteHost.Trim();
         }
 
         if (TryGetValue(settings, "sendPort", out int sendPort))
         {
-            _state.SendPort = Math.Clamp(sendPort, 1, 65535);
+            state.SendPort = Math.Clamp(sendPort, 1, 65535);
         }
 
         if (TryGetValue(settings, "receiveBindHost", out string? receiveBindHost) && !string.IsNullOrWhiteSpace(receiveBindHost))
         {
-            _state.ReceiveBindHost = receiveBindHost.Trim();
+            state.ReceiveBindHost = receiveBindHost.Trim();
         }
 
         if (TryGetValue(settings, "receivePort", out int receivePort))
         {
-            _state.ReceivePort = Math.Clamp(receivePort, 1, 65535);
+            state.ReceivePort = Math.Clamp(receivePort, 1, 65535);
         }
 
         if (TryGetValue(settings, "reconnectDelayMs", out int reconnectDelayMs))
         {
-            _state.ReconnectDelayMs = Math.Clamp(reconnectDelayMs, 250, 30000);
+            state.ReconnectDelayMs = Math.Clamp(reconnectDelayMs, 250, 30000);
         }
 
         if (TryGetValue(settings, "receiveBufferSize", out int receiveBufferSize))
         {
-            _state.ReceiveBufferSize = Math.Clamp(receiveBufferSize, 256, 65535);
+            state.ReceiveBufferSize = Math.Clamp(receiveBufferSize, 256, 65535);
         }
 
-        PluginConfigFile.Save(_configPath, _state);
+        Save(state);
+    }
+
+    private void Save(ConfigState state)
+    {
+        PluginConfigFile.Save(_configPath, state, ConfigJson.Default.ConfigState);
+        _state = state;
     }
 
     private static bool TryGetValue<T>(IReadOnlyDictionary<string, object?> settings, string key, out T value)

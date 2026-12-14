@@ -10,8 +10,14 @@ using MultiShock.Plugins.Shared;
 
 namespace TwitchIntegration.Services;
 
-public class TwitchAuthService : IDisposable
+public partial class TwitchAuthService : IDisposable, IAsyncDisposable
 {
+    [JsonSourceGenerationOptions(WriteIndented = true)]
+    [JsonSerializable(typeof(AuthState))]
+    [JsonSerializable(typeof(DeviceCodeResponse))]
+    [JsonSerializable(typeof(TokenResponse))]
+    private partial class AuthJson : JsonSerializerContext;
+
     private const string AuthSettingsFileName = "twitch-auth.json";
     private const string AccessTokenSecret = "access-token";
     private const string RefreshTokenSecret = "refresh-token";
@@ -24,10 +30,13 @@ public class TwitchAuthService : IDisposable
     private static readonly TimeSpan RefreshCheckInterval = TimeSpan.FromMinutes(15);
 
     private readonly IPluginHost _pluginHost;
-    private readonly string _authSettingsPath;
+    private readonly PluginConfigFile<AuthState> _authFile;
     private readonly HttpClient _httpClient;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private readonly Timer _refreshTimer;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Task _refreshWorker;
+    private readonly object _loginLock = new();
+    private Task<string?>? _loginTask;
     private readonly PluginSecrets _secrets;
     private CancellationTokenSource? _loginCts;
     private string? _secretsSaveError;
@@ -44,7 +53,10 @@ public class TwitchAuthService : IDisposable
         public string LocalCliUrl { get; set; } = TwitchConstants.DefaultLocalCliUrl;
     }
 
-    private AuthState _state = new();
+    private readonly AuthState _state;
+
+    public string? ConfigError => _authFile.Error;
+    public event Action? ConfigChanged;
 
     public string? StoredToken => _secrets.Get(AccessTokenSecret);
 
@@ -122,16 +134,25 @@ public class TwitchAuthService : IDisposable
         _httpClient = new HttpClient(httpHandler);
         _secrets = new PluginSecrets(services, pluginHost, TwitchIntegrationPlugin.PluginId);
         var dataPath = _pluginHost.GetPluginDataPath(TwitchIntegrationPlugin.PluginId);
-        _authSettingsPath = Path.Combine(dataPath, AuthSettingsFileName);
-        LoadAuthState();
+        _authFile = new(Path.Combine(dataPath, AuthSettingsFileName), AuthJson.Default.AuthState);
+        _state = _authFile.Load(static () => new AuthState(), state => state.LocalCliUrl != null, saveDefaults: false);
         ImportLegacyTokens();
-        _refreshTimer = new Timer(_ => _ = RefreshOnScheduleAsync(), null, RefreshCheckInterval, RefreshCheckInterval);
+        _refreshWorker = RefreshOnScheduleAsync(_lifetime.Token);
     }
 
-    public async Task<string?> AuthenticateAsync(CancellationToken cancellationToken = default)
+    public Task<string?> AuthenticateAsync(CancellationToken cancellationToken = default)
     {
-        CancelAuthentication();
-        var loginCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        lock (_loginLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            CancelAuthentication();
+            return _loginTask = LoginAsync(cancellationToken);
+        }
+    }
+
+    private async Task<string?> LoginAsync(CancellationToken cancellationToken)
+    {
+        var loginCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         _loginCts = loginCts;
         var scopes = string.Join(' ', TwitchConstants.RequiredScopes);
 
@@ -149,7 +170,7 @@ public class TwitchAuthService : IDisposable
                 return null;
             }
 
-            var device = await deviceResponse.Content.ReadFromJsonAsync<DeviceCodeResponse>(loginCts.Token);
+            var device = await deviceResponse.Content.ReadFromJsonAsync(AuthJson.Default.DeviceCodeResponse, loginCts.Token);
             if (device == null || string.IsNullOrEmpty(device.DeviceCode))
             {
                 StatusChanged?.Invoke("Twitch login failed: empty device code response");
@@ -177,7 +198,7 @@ public class TwitchAuthService : IDisposable
 
                 if (response.IsSuccessStatusCode)
                 {
-                    var token = await response.Content.ReadFromJsonAsync<TokenResponse>(loginCts.Token);
+                    var token = await response.Content.ReadFromJsonAsync(AuthJson.Default.TokenResponse, loginCts.Token);
                     if (token == null || string.IsNullOrEmpty(token.AccessToken))
                     {
                         StatusChanged?.Invoke("Twitch login failed: empty token response");
@@ -273,7 +294,7 @@ public class TwitchAuthService : IDisposable
 
             if (response.IsSuccessStatusCode)
             {
-                var token = await response.Content.ReadFromJsonAsync<TokenResponse>(cancellationToken);
+                var token = await response.Content.ReadFromJsonAsync(AuthJson.Default.TokenResponse, cancellationToken);
                 if (token != null && !string.IsNullOrEmpty(token.AccessToken))
                 {
                     if (StoreTokens(token) is not null)
@@ -385,16 +406,24 @@ public class TwitchAuthService : IDisposable
         }
     }
 
-    private async Task RefreshOnScheduleAsync()
+    private async Task RefreshOnScheduleAsync(CancellationToken cancellationToken)
     {
+        using var timer = new PeriodicTimer(RefreshCheckInterval);
         try
         {
-            await GetAccessTokenAsync();
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            {
+                try
+                {
+                    await GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    TwitchIntegrationPlugin.Logger?.LogError(ex, "[Auth] Scheduled Twitch token refresh failed");
+                }
+            }
         }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "[Auth] Scheduled Twitch token refresh failed");
-        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
     }
 
     private void OpenBrowser(string url)
@@ -432,43 +461,30 @@ public class TwitchAuthService : IDisposable
         return string.IsNullOrWhiteSpace(body) ? $"HTTP {(int)response.StatusCode}" : body;
     }
 
-    private void LoadAuthState()
-    {
-        try
-        {
-            if (File.Exists(_authSettingsPath))
-            {
-                var json = File.ReadAllText(_authSettingsPath);
-                _state = JsonSerializer.Deserialize<AuthState>(json) ?? new AuthState();
-            }
-        }
-        catch
-        {
-            _state = new AuthState();
-        }
-    }
-
     private void SaveAuthState()
     {
-        try
-        {
-            var json = JsonSerializer.Serialize(_state, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_authSettingsPath, json);
-        }
-        catch
-        {
-            // Swallow persistence errors; not critical for runtime behavior
-        }
+        _authFile.Save(_state);
+        ConfigChanged?.Invoke();
     }
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        CancelAuthentication();
-        _refreshTimer.Dispose();
+        lock (_loginLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
+        _lifetime.Cancel();
         _httpClient.Dispose();
+        _lifetime.Dispose();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Dispose();
+        await _refreshWorker.ConfigureAwait(false);
+        if (_loginTask != null)
+            await _loginTask.ConfigureAwait(false);
     }
 
     private sealed class DeviceCodeResponse

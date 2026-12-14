@@ -10,10 +10,9 @@ Community and official plugins for MultiShock.
 .\scripts\new-plugin.ps1
 ```
 
-This will:
-1. Prompt for plugin name, ID, and description
-2. Create the plugin folder with all necessary files
-3. Automatically configure release-please for the new plugin
+The wizard adds a project to the solution with a working Trim text node and preview page.
+Use `-RegisterRelease` only for plugins approved for publication. The default leaves the release list unchanged.
+Run `.\scripts\test-plugin-sdk.ps1` to check release manifests and compile and package a temporary starter without installing it.
 
 ### Build Plugins
 
@@ -81,11 +80,11 @@ the shared `Directory.Build.*` files. A csproj only needs to add what is specifi
 
 ## Platform support
 
-- **Windows x64:** All projects in the solution are built by the Windows CI job.
-- **Linux x64:** OBS and Throne use the same managed packages as Windows. Random Nodes selects its Linux media backend at runtime; its media nodes require `playerctl` and a local MPRIS player. Its other nodes do not require `playerctl`.
-- **Existing Linux packages:** Image Detection has a separate Linux x64 build that requires a matching native OpenCV library. The Windows-built catalog package is Windows-only. WebSocket Control already declares Linux x64; its behavior and availability were not changed.
-- **Windows-specific integrations:** Heart Rate uses WinRT Bluetooth LE. Speech to Text uses Windows microphone capture. SteamVR Overlay depends on Direct3D, WASAPI, and Windows native assets.
-- **Other Windows-only manifests:** Fansly, Joystick, StreamElements, Streamlabs, TikTok, Twitch, and VRChat OSC retain their existing platform support.
+The release catalog builds separate Windows x64 and Linux x64 packages for Twitch, OBS, VRChat OSC, WebSocket Control, Random Nodes, Speech to Text and Image Detection.
+Heart Rate and SteamVR Overlay are available on Windows x64 only.
+
+On Linux, the media nodes in Random Nodes require `playerctl` and an MPRIS player.
+Speech to Text uses `parec` with the system default input. Image Detection requires the matching native OpenCV library supplied by the Linux build.
 
 Run the portable tests without hardware or live services:
 
@@ -128,8 +127,8 @@ For manual installation:
 2. Copy it into MultiShock's `Plugins` folder
 3. Restart MultiShock
 
-Every push that changes a plugin publishes self-contained `.msplugin` packages and a
-`plugin-index.json` to the stable `plugin-catalog` GitHub release. The catalog includes
+When a release PR is merged, the workflow uses the same verified packages for the versioned
+releases and the stable `plugin-catalog` release. Its `plugin-index.json` includes
 plugin IDs, versions, compatibility metadata, download URLs, file sizes, and SHA-256 hashes.
 
 ## Development

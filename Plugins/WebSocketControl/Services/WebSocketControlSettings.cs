@@ -1,11 +1,12 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
 
 namespace WebSocketControl.Services;
 
-public sealed class WebSocketControlSettings
+public sealed partial class WebSocketControlSettings
 {
     private readonly string _path;
     private readonly ILogger _logger;
@@ -22,7 +23,7 @@ public sealed class WebSocketControlSettings
         {
             try
             {
-                var saved = JsonSerializer.Deserialize<SettingsFile>(File.ReadAllText(_path));
+                var saved = JsonSerializer.Deserialize(File.ReadAllText(_path), SettingsJson.Default.SettingsFile);
                 if (saved is null || saved.Port is < 1 or > 65535 || string.IsNullOrWhiteSpace(saved.AuthKey))
                     throw new JsonException("WebSocket settings are incomplete.");
                 Enabled = saved.Enabled;
@@ -56,7 +57,7 @@ public sealed class WebSocketControlSettings
         if (string.IsNullOrWhiteSpace(authKey))
             throw new ArgumentException("An authentication key is required.", nameof(authKey));
 
-        var json = JsonSerializer.Serialize(new SettingsFile(enabled, port, authKey));
+        var json = JsonSerializer.Serialize(new SettingsFile(enabled, port, authKey), SettingsJson.Default.SettingsFile);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var tempPath = _path + ".tmp";
         File.WriteAllText(tempPath, json);
@@ -71,4 +72,7 @@ public sealed class WebSocketControlSettings
     private void Save() => Update(Enabled, Port, AuthKey);
 
     private sealed record SettingsFile(bool Enabled, int Port, string AuthKey);
+
+    [JsonSerializable(typeof(SettingsFile))]
+    private partial class SettingsJson : JsonSerializerContext;
 }

@@ -64,7 +64,7 @@
 </details>
 
 @code {
-    private TwitchPerformanceProfiler Profiler => PluginServiceLocator.GetRequiredService<TwitchPerformanceProfiler>(TwitchIntegrationPlugin.PluginId);
+    private TwitchPerformanceProfiler Profiler { get; } = PluginServiceLocator.GetRequiredService<TwitchPerformanceProfiler>(TwitchIntegrationPlugin.PluginId);
     private readonly CancellationTokenSource _refreshCts = new();
     private IReadOnlyList<PerformanceMeasurement> _snapshot = [];
     private Task? _refreshTask;

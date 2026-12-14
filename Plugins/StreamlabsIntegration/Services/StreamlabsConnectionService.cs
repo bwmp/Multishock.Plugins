@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using StreamlabsIntegration.Models;
-using StreamlabsIntegration.Protocol;
 
 namespace StreamlabsIntegration.Services;
 

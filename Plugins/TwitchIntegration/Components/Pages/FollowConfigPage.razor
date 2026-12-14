@@ -10,6 +10,11 @@
 </PageHeader>
 
 <div class="max-w-4xl space-y-4">
+    @if (FollowConfigService.ConfigError is { } configError)
+    {
+        <Alert Variant="danger">@configError</Alert>
+    }
+
     @if (!Config.Enabled)
     {
         <Alert Variant="neutral">Follow reactions are off. You can set up the action now; nothing runs until you switch on Enabled. Follows still reach your flows.</Alert>
@@ -83,7 +88,7 @@
     // Use service locator instead of @inject for plugin-specific services
     // This survives hot-reload where the DI container has stale types
     private static readonly string PluginId = TwitchIntegrationPlugin.PluginId;
-    private FollowConfigService FollowConfigService => PluginServiceLocator.GetRequiredService<FollowConfigService>(PluginId);
+    private FollowConfigService FollowConfigService { get; } = PluginServiceLocator.GetRequiredService<FollowConfigService>(PluginId);
 
     private string? StatusMessage;
     private bool StatusIsSuccess;

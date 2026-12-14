@@ -3,13 +3,24 @@
 @using MultiShock.PluginSdk.Components
 @using SpeechToText.Services
 @implements IDisposable
+@inject IPluginHost PluginHost
 @inject NavigationManager Navigation
 
 <div class="space-y-4">
 <PageHeader Title="Speech to text" Icon="mic" Description="Use recognized words and sentences to trigger flows.">
     <Meta><span class="chip @(PendingAction != null ? "chip-info" : RecognitionService.IsListening ? "chip-ok" : "chip-neutral")" role="status"><span class="status-dot @(PendingAction != null ? "bg-app-info" : RecognitionService.IsListening ? "bg-app-success" : "bg-app-subtle")"></span> @(PendingAction ?? (RecognitionService.IsListening ? "Listening" : "Stopped"))</span></Meta>
-    <Actions><Button Text="Settings" Icon="settings" Variant="ghost" OnClick="OpenSettings" />@if (RecognitionService.IsListening) { <Button Text="Stop" Disabled="@(PendingAction != null)" Variant="secondary" OnClick="StopListening" /> }
-        else { <Button Text="@(PendingAction ?? "Start")" Disabled="@(PendingAction != null)" OnClick="StartListening" /> }</Actions>
+    <Actions>
+        <Button Text="Guided setup" Icon="route" Variant="ghost" Size="sm" OnClick="@(() => PluginHost.StartPluginGuidedSetup(SpeechToTextPlugin.PluginId))" />
+        <Button Text="Settings" Icon="settings" Variant="ghost" OnClick="OpenSettings" />
+        @if (RecognitionService.IsListening)
+        {
+            <Button data-guided-setup="speech-start" Text="Stop" Disabled="@(PendingAction != null)" Variant="secondary" OnClick="StopListening" />
+        }
+        else
+        {
+            <Button data-guided-setup="speech-start" Text="@(PendingAction ?? "Start")" Disabled="@(PendingAction != null)" OnClick="StartListening" />
+        }
+    </Actions>
 </PageHeader>
 <div class="max-w-4xl space-y-4">
     @if (!string.IsNullOrWhiteSpace(StatusMessage))
@@ -22,7 +33,7 @@
             <span class="text-app-muted">Input level</span>
             <span class="text-app-muted">@InputLevelPercent%</span>
         </div>
-        <div role="progressbar" aria-label="Microphone input level" aria-valuenow="@InputLevelPercent" aria-valuemin="0" aria-valuemax="100" class="h-3 rounded border border-app-border bg-app-surface-2 overflow-hidden">
+        <div role="progressbar" data-guided-setup="speech-level" aria-label="Microphone input level" aria-valuenow="@InputLevelPercent" aria-valuemin="0" aria-valuemax="100" class="h-3 rounded border border-app-border bg-app-surface-2 overflow-hidden">
             <div class="h-3 motion-reduce:transition-none transition-all duration-100 bg-app-primary"
                  style="width: @(InputLevelPercent + "%")"></div>
         </div>
@@ -43,11 +54,11 @@
 
         @if (Sentences.Count == 0)
         {
-            <div class="py-2 text-sm text-app-muted"><p>No speech events yet</p><p class="text-xs text-app-subtle">@(RecognitionService.IsListening ? "Speak into your selected microphone to see recognized sentences." : "Start listening and speak into your microphone to see recognized sentences.")</p></div>
+            <div data-guided-setup="speech-sentences" class="py-2 text-sm text-app-muted"><p>No speech events yet</p><p class="text-xs text-app-subtle">@(RecognitionService.IsListening ? "Speak into your selected microphone to see recognized sentences." : "Start listening and speak into your microphone to see recognized sentences.")</p></div>
         }
         else
         {
-            <div class="space-y-1 max-h-80 overflow-y-auto">
+            <div data-guided-setup="speech-sentences" class="space-y-1 max-h-80 overflow-y-auto">
                 @foreach (var sentence in Sentences.TakeLast(100).Reverse())
                 {
                     <div class="text-sm">

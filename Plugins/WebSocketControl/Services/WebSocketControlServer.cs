@@ -5,12 +5,13 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
 
 namespace WebSocketControl.Services;
 
-public sealed class WebSocketControlServer : IDisposable
+public sealed partial class WebSocketControlServer : IDisposable, IAsyncDisposable
 {
     private const int MaxMessageBytes = 64 * 1024;
     private const int MaxClients = 16;
@@ -22,6 +23,8 @@ public sealed class WebSocketControlServer : IDisposable
     private readonly object _lifecycle = new();
     private HttpListener? _listener;
     private CancellationTokenSource? _cancellation;
+    private Task _workers = Task.CompletedTask;
+    private Task? _shutdown;
     private bool _disposed;
 
     public WebSocketControlSettings Settings { get; }
@@ -52,7 +55,8 @@ public sealed class WebSocketControlServer : IDisposable
                 _listener = listener;
                 _cancellation = new CancellationTokenSource();
                 LastError = null;
-                _ = AcceptLoopAsync(listener, _cancellation.Token);
+                var worker = AcceptLoopAsync(listener, _cancellation);
+                _workers = _workers.IsCompletedSuccessfully ? worker : Task.WhenAll(_workers, worker);
                 _logger.LogInformation("WebSocket control listening on localhost:{Port}", Settings.Port);
             }
             catch (Exception ex) when (ex is HttpListenerException or IOException or UnauthorizedAccessException)
@@ -73,16 +77,21 @@ public sealed class WebSocketControlServer : IDisposable
     {
         lock (_lifecycle)
         {
-            _cancellation?.Cancel();
-            _listener?.Close();
-            _listener = null;
-            _cancellation?.Dispose();
-            _cancellation = null;
+            StopListener();
         }
+        StateChanged?.Invoke();
+    }
 
+    private void StopListener()
+    {
+        var cancellation = _cancellation;
+        var listener = _listener;
+        _listener = null;
+        _cancellation = null;
+        cancellation?.Cancel();
+        listener?.Close();
         foreach (var client in _clients.Values)
             client.Abort();
-        StateChanged?.Invoke();
     }
 
     public void Restart()
@@ -92,14 +101,17 @@ public sealed class WebSocketControlServer : IDisposable
         if (wasRunning || Settings.Enabled) Start();
     }
 
-    private async Task AcceptLoopAsync(HttpListener listener, CancellationToken cancellationToken)
+    private async Task AcceptLoopAsync(HttpListener listener, CancellationTokenSource cancellation)
     {
+        var clients = new HashSet<Task>();
+        var cancellationToken = cancellation.Token;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                var context = await listener.GetContextAsync();
-                _ = HandleContextAsync(context, cancellationToken);
+                var context = await listener.GetContextAsync().ConfigureAwait(false);
+                clients.RemoveWhere(task => task.IsCompletedSuccessfully);
+                clients.Add(HandleContextAsync(context, cancellationToken));
             }
         }
         catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException && cancellationToken.IsCancellationRequested)
@@ -109,7 +121,16 @@ public sealed class WebSocketControlServer : IDisposable
         {
             LastError = $"WebSocket listener stopped: {ex.Message}";
             _logger.LogError(ex, "WebSocket listener stopped unexpectedly");
-            Stop();
+            lock (_lifecycle)
+            {
+                if (ReferenceEquals(_listener, listener)) StopListener();
+            }
+            StateChanged?.Invoke();
+        }
+        finally
+        {
+            try { await Task.WhenAll(clients).ConfigureAwait(false); }
+            finally { cancellation.Dispose(); }
         }
     }
 
@@ -140,13 +161,14 @@ public sealed class WebSocketControlServer : IDisposable
             }
             slotAcquired = true;
 
-            using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
+            using var socket = (await context.AcceptWebSocketAsync(null).ConfigureAwait(false)).WebSocket;
+            cancellationToken.ThrowIfCancellationRequested();
             var id = Guid.NewGuid();
             _clients[id] = socket;
-            StateChanged?.Invoke();
             try
             {
-                await HandleClientAsync(socket, cancellationToken);
+                StateChanged?.Invoke();
+                await HandleClientAsync(socket, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -176,7 +198,8 @@ public sealed class WebSocketControlServer : IDisposable
 
         while (socket.State == WebSocketState.Open && !cancellationToken.IsCancellationRequested)
         {
-            var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
+            var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (result.MessageType == WebSocketMessageType.Close) break;
             if (result.MessageType != WebSocketMessageType.Text)
             {
@@ -251,14 +274,12 @@ public sealed class WebSocketControlServer : IDisposable
     {
         var devices = _devices.GetLoadedShockersGroupedByDevice()
             .OrderBy(device => device.DeviceId)
-            .Select(device => new
-            {
-                name = device.DeviceName ?? $"Device {device.DeviceId}",
-                id = device.DeviceId,
-                shockers = device.Shockers.OrderBy(shocker => shocker.ShockerId)
-                    .Select(shocker => new { name = shocker.Name, identifier = shocker.ShockerId })
-            });
-        return JsonSerializer.Serialize(devices);
+            .Select(device => new DeviceResponse(
+                device.DeviceName ?? $"Device {device.DeviceId}",
+                device.DeviceId,
+                device.Shockers.OrderBy(shocker => shocker.ShockerId)
+                    .Select(shocker => new ShockerResponse(shocker.Name, shocker.ShockerId)).ToArray())).ToArray();
+        return JsonSerializer.Serialize(devices, ResponseJson.Default.DeviceResponseArray);
     }
 
     private string? Operate(JsonElement command)
@@ -374,7 +395,17 @@ public sealed class WebSocketControlServer : IDisposable
     }
 
     private static Task SendErrorAsync(WebSocket socket, string code, string message, CancellationToken cancellationToken) =>
-        SendAsync(socket, JsonSerializer.Serialize(new { cmd = "error", value = new { code, message } }), cancellationToken);
+        SendAsync(socket, JsonSerializer.Serialize(new ErrorResponse("error", new(code, message)), ResponseJson.Default.ErrorResponse), cancellationToken);
+
+    private sealed record DeviceResponse(string Name, int Id, ShockerResponse[] Shockers);
+    private sealed record ShockerResponse(string? Name, int Identifier);
+    private sealed record ErrorResponse(string Cmd, ErrorValue Value);
+    private sealed record ErrorValue(string Code, string Message);
+
+    [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+    [JsonSerializable(typeof(DeviceResponse[]))]
+    [JsonSerializable(typeof(ErrorResponse))]
+    private partial class ResponseJson : JsonSerializerContext;
 
     private static Task SendAsync(WebSocket socket, string message, CancellationToken cancellationToken)
     {
@@ -382,11 +413,30 @@ public sealed class WebSocketControlServer : IDisposable
         return socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cancellationToken);
     }
 
-    public void Dispose()
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+    public ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        Stop();
-        _disposed = true;
+        lock (_lifecycle)
+        {
+            if (_shutdown is null)
+            {
+                _disposed = true;
+                StopListener();
+                _shutdown = DrainAsync();
+            }
+            return new ValueTask(_shutdown);
+        }
+    }
+
+    private async Task DrainAsync()
+    {
+        try { await _workers.ConfigureAwait(false); }
+        finally
+        {
+            StateChanged = null;
+            _clientSlots.Dispose();
+        }
     }
 
     internal sealed class CommandException(string code, string message) : Exception(message)

@@ -109,10 +109,10 @@
 
     private static readonly string PluginIdValue = VRChatOSCPlugin.PluginId;
 
-    private VRChatOscSettingsService SettingsService =>
+    private VRChatOscSettingsService SettingsService { get; } =
         PluginServiceLocator.GetRequiredService<VRChatOscSettingsService>(PluginIdValue);
 
-    private VRChatOscConnectionManager ConnectionManager =>
+    private VRChatOscConnectionManager ConnectionManager { get; } =
         PluginServiceLocator.GetRequiredService<VRChatOscConnectionManager>(PluginIdValue);
 
     private bool Enabled;
@@ -169,20 +169,34 @@
         IsSaving = true;
         try
         {
-            SettingsService.Enabled = Enabled;
-            SettingsService.AutoStart = AutoStart;
-            SettingsService.UseAnyAvailablePort = UseAnyAvailablePort;
-            SettingsService.OscQueryEnabled = OscQueryEnabled;
-            SettingsService.PreferOscQueryDiscoveredEndpoint = PreferOscQueryDiscoveredEndpoint;
-            SettingsService.OscQueryClientName = OscQueryClientName;
-            SettingsService.OscQueryRefreshIntervalMs = (int)OscQueryRefreshIntervalMs!.Value;
-            SettingsService.RemoteHost = RemoteHost;
-            SettingsService.SendPort = (int)SendPort!.Value;
-            SettingsService.ReceiveBindHost = ReceiveBindHost;
-            if (ReceivePortError == null) SettingsService.ReceivePort = (int)ReceivePort!.Value;
-            SettingsService.ReconnectDelayMs = (int)ReconnectDelayMs!.Value;
-            SettingsService.ReceiveBufferSize = (int)ReceiveBufferSize!.Value;
+            try
+            {
+                SettingsService.ApplySettings(new()
+                {
+                    ["enabled"] = Enabled,
+                    ["autoStart"] = AutoStart,
+                    ["useAnyAvailablePort"] = UseAnyAvailablePort,
+                    ["oscQueryEnabled"] = OscQueryEnabled,
+                    ["preferOscQueryDiscoveredEndpoint"] = PreferOscQueryDiscoveredEndpoint,
+                    ["oscQueryClientName"] = string.IsNullOrWhiteSpace(OscQueryClientName) ? "VRChat-Client" : OscQueryClientName,
+                    ["oscQueryRefreshIntervalMs"] = (int)OscQueryRefreshIntervalMs!.Value,
+                    ["remoteHost"] = string.IsNullOrWhiteSpace(RemoteHost) ? "127.0.0.1" : RemoteHost,
+                    ["sendPort"] = (int)SendPort!.Value,
+                    ["receiveBindHost"] = string.IsNullOrWhiteSpace(ReceiveBindHost) ? "127.0.0.1" : ReceiveBindHost,
+                    ["receivePort"] = ReceivePortError == null ? (int)ReceivePort!.Value : SettingsService.ReceivePort,
+                    ["reconnectDelayMs"] = (int)ReconnectDelayMs!.Value,
+                    ["receiveBufferSize"] = (int)ReceiveBufferSize!.Value
+                });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                HasSaved = false;
+                StatusIsError = true;
+                StatusMessage = "Couldn't save OSC settings. Check available disk space and write access to the plugin data folder, then try again.";
+                return;
+            }
 
+            ReadSettings();
             if (!SettingsService.Enabled)
             {
                 await ConnectionManager.StopAsync();

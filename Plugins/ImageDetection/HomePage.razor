@@ -35,6 +35,11 @@
     </Actions>
 </PageHeader>
 
+@if (ConfigService.ConfigError is { } configError)
+{
+    <Alert Variant="danger" Class="mb-4">@configError</Alert>
+}
+
 @if (!string.IsNullOrWhiteSpace(ErrorMessage))
 {
     <Alert Variant="danger" Class="mb-4">

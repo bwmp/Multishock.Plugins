@@ -112,6 +112,71 @@ public sealed class TwitchEventSubTests
     }
 
     [Fact]
+    public async Task UnloadCancelsAndDrainsPendingEventHandlers()
+    {
+        using var temp = new TemporaryDirectory();
+        await using var server = new MockTwitchServer();
+        using var auth = CreateAuth(temp.Path, server.WebSocketUrl);
+        await using var service = new TwitchEventSubService(auth, new TwitchPerformanceProfiler());
+        Assert.True(await service.ConnectAsync());
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.RunSessionTask(async token =>
+        {
+            using var registration = token.Register(() => stopping.TrySetResult());
+            await stopped.Task;
+            token.ThrowIfCancellationRequested();
+        });
+        var unloading = service.DisposeAsync().AsTask();
+        try
+        {
+            await stopping.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.False(unloading.IsCompleted);
+        }
+        finally { stopped.TrySetResult(); }
+        await unloading.WaitAsync(TimeSpan.FromSeconds(2));
+        var invoked = false;
+        service.RunSessionTask(_ => { invoked = true; return Task.CompletedTask; });
+        Assert.False(invoked);
+    }
+
+    [Fact]
+    public async Task UnloadCancelsAPendingReconnectAndPreventsNewConnections()
+    {
+        using var temp = new TemporaryDirectory();
+        await using var server = new MockTwitchServer();
+        using var auth = CreateAuth(temp.Path, server.WebSocketUrl);
+        await using var service = new TwitchEventSubService(auth, new TwitchPerformanceProfiler());
+        var reconnect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.ErrorOccurred += _ => { if (service.IsReconnecting) reconnect.TrySetResult(); };
+        Assert.True(await service.ConnectAsync());
+        await server.DropConnectionAsync();
+        await reconnect.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await service.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(service.IsReconnecting);
+        Assert.False(await service.ConnectAsync());
+        await Task.Delay(TimeSpan.FromSeconds(1.2));
+        Assert.Equal(1, server.ConnectionCount);
+    }
+
+    [Fact]
+    public async Task UnloadCancelsSubscriptionRequestsBeforePublishingAConnection()
+    {
+        using var temp = new TemporaryDirectory();
+        await using var server = new MockTwitchServer { HoldSubscriptions = true };
+        using var auth = CreateAuth(temp.Path, server.WebSocketUrl);
+        await using var service = new TwitchEventSubService(auth, new TwitchPerformanceProfiler());
+        var connected = false;
+        service.ConnectionStateChanged += state => connected |= state;
+        Assert.True(await service.ConnectAsync());
+        await server.SendWelcomeAsync();
+        await server.SubscriptionRequested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await service.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(connected);
+        Assert.Equal(1, server.SubscriptionCount);
+    }
+
+    [Fact]
     public async Task DroppedConnectionReconnectsAndResubscribesUntilDisconnected()
     {
         using var temp = new TemporaryDirectory();
@@ -245,6 +310,8 @@ public sealed class TwitchEventSubTests
         public string WebSocketUrl { get; }
         public int SubscriptionCount => Volatile.Read(ref _subscriptionCount);
         public int ConnectionCount => Volatile.Read(ref _connectionCount);
+        public bool HoldSubscriptions { get; init; }
+        public TaskCompletionSource SubscriptionRequested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public MockTwitchServer()
         {
@@ -275,6 +342,8 @@ public sealed class TwitchEventSubTests
                     else
                     {
                         Interlocked.Increment(ref _subscriptionCount);
+                        SubscriptionRequested.TrySetResult();
+                        if (HoldSubscriptions) continue;
                         context.Response.StatusCode = 202;
                         context.Response.Close();
                     }
@@ -289,6 +358,8 @@ public sealed class TwitchEventSubTests
             var socket = await _socket.Task.WaitAsync(TimeSpan.FromSeconds(5));
             _socket = new(TaskCreationOptions.RunContinuationsAsynchronously);
             socket.Abort();
+            // HttpListener on Linux can keep the peer connected until the socket is disposed.
+            socket.Dispose();
         }
 
         public Task SendWelcomeAsync() => SendAsync("""

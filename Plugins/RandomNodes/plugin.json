@@ -1,5 +1,6 @@
 {
   "manifestVersion": 2,
+  "hotReload": true,
   "id": "com.multishock.randomnodes",
   "name": "Random nodes",
   "version": "1.2.0",

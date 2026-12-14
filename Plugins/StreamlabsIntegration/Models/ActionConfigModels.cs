@@ -71,7 +71,11 @@ public class ActionsConfig
 }
 
 /// <summary>Static UI/behaviour metadata for each Streamlabs event type.</summary>
-public sealed record EventTypeInfo(string Type, string DisplayName, bool HasAmount, string AmountLabel, string Icon, bool HasKeyword = false);
+public sealed record EventTypeInfo(string Type, string DisplayName, bool HasAmount, string AmountLabel, string Icon, bool HasKeyword = false)
+{
+    internal bool IsMoney => Type is StreamlabsEventType.Donation or StreamlabsEventType.SuperChat;
+    internal bool MatchesItemName => false;
+}
 
 public static class StreamlabsEventCatalog
 {

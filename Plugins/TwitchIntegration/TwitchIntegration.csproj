@@ -7,6 +7,8 @@
         <InternalsVisibleTo Include="TwitchIntegration.Tests" />
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="../../Shared/WebSocketTextReader.cs" Link="Shared/WebSocketTextReader.cs" />
         <Compile Include="../../Shared/PluginSecrets.cs" Link="Shared/PluginSecrets.cs" />
+        <Compile Include="../../Shared/PluginConfigFile.cs" Link="Shared/PluginConfigFile.cs" />
     </ItemGroup>
 </Project>

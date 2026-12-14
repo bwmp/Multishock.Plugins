@@ -5,12 +5,14 @@
 @using Microsoft.JSInterop
 @inject IJSRuntime JS
 @implements IDisposable
+@inject IPluginHost PluginHost
 
 <div class="space-y-4">
     <PageHeader Title="WebSocket control" Icon="network" Description="Let local applications send device commands to MultiShock.">
         <Meta><span class="chip @(Server.LastError is not null ? "chip-danger" : Server.IsRunning ? "chip-ok" : "chip-neutral")" role="status"><span class="status-dot @(Server.LastError is not null ? "bg-app-danger" : Server.IsRunning ? "bg-app-success" : "bg-app-subtle")"></span> @(Server.LastError is not null ? "Error" : Server.IsRunning ? "Listening" : "Stopped")</span></Meta>
         <Actions>
-            <Button Text="@(Server.IsRunning ? "Stop server" : "Start server")" Icon="@(Server.IsRunning ? "circle-stop" : "play")"
+            <Button Text="Guided setup" Icon="route" Variant="ghost" Size="sm" OnClick="@(() => PluginHost.StartPluginGuidedSetup(WebSocketControlPlugin.PluginId))" />
+            <Button data-guided-setup="ws-start" Text="@(Server.IsRunning ? "Stop server" : "Start server")" Icon="@(Server.IsRunning ? "circle-stop" : "play")"
                     Variant="@(Server.IsRunning ? "secondary" : "primary")" Title="Uses saved settings; stopping disconnects active clients" OnClick="ToggleServer" />
         </Actions>
     </PageHeader>
@@ -20,13 +22,13 @@
         <SettingRow Label="Run server on startup" Description="Start the server when MultiShock opens. Saving restarts a running server."><Toggle AriaLabel="Run WebSocket server on startup" Value="Enabled" ValueChanged="OnEnabledChanged" /></SettingRow>
         <SettingRow Label="Local port" Description="Only applications on this computer can connect."><div class="w-28"><NumberInput Class="[&_label]:sr-only" Label="Local port" Min="1" Max="65535" Step="1" Value="Port" ValueChanged="OnPortChanged" Error="@PortError" /></div></SettingRow>
         <SettingRow Label="Authentication key" Description="Include this private key in every message.">
-            <div class="space-y-2">
+            <div data-guided-setup="ws-key" class="space-y-2">
                 <TextInput Class="[&_label]:sr-only" Label="Authentication key" InputType="password" Value="@AuthKey" ValueChanged="OnKeyChanged" autocomplete="off" spellcheck="false" Error="@(KeyValid ? null : "Enter an authentication key or generate one.")" />
                 <div class="flex flex-wrap items-end gap-2"><Button Text="Generate new key" Variant="secondary" Size="sm" OnClick="GenerateKey" /><Button Text="@(KeyPending ? "Copy pending key" : "Copy key")" Icon="copy" Variant="secondary" Size="sm" OnClick="@(() => Copy(AuthKey, "Key"))" /><span class="empty:hidden text-xs @(KeyCopyFailed ? "text-app-warning" : "text-app-muted")" role="status">@KeyCopyMessage</span></div>
                 @if (KeyPending) { <p class="text-xs text-app-warning">Pending key; save before using.</p> }
             </div>
         </SettingRow>
-        <div class="flex items-center justify-end gap-3 border-t border-app-border pt-3">
+        <div data-guided-setup="ws-save" class="flex items-center justify-end gap-3 border-t border-app-border pt-3">
         <p class="text-sm text-app-muted" role="status">@(IsDirty ? "Unsaved changes" : HasSaved ? "Saved" : null)</p>
         <Button Text="Save changes" Disabled="@(!IsDirty || !PortValid || !KeyValid)" Title="@(!PortValid ? "Enter a whole port from 1 to 65535" : !KeyValid ? "Enter an authentication key or generate one" : !IsDirty ? "No unsaved changes" : null)" OnClick="Save" />
         </div>
@@ -34,7 +36,7 @@
     </Card>
     <Card Title="Connect a client" Description="Use the saved endpoint and include the authentication key in every JSON message.">
         <SettingRow Label="Saved endpoint" Description="@($"{Server.ClientCount} connected client{(Server.ClientCount == 1 ? "" : "s")}")">
-            <div class="flex flex-wrap items-center justify-end gap-2"><code class="break-all text-sm font-mono">@Endpoint</code><Button Text="Copy endpoint" Icon="copy" Size="sm" Variant="secondary" OnClick="@(() => Copy(Endpoint, "Endpoint"))" /><span class="empty:hidden text-xs @(EndpointCopyFailed ? "text-app-warning" : "text-app-muted")" role="status">@EndpointCopyMessage</span></div>
+            <div data-guided-setup="ws-client" class="flex flex-wrap items-center justify-end gap-2"><code class="break-all text-sm font-mono">@Endpoint</code><Button Text="Copy endpoint" Icon="copy" Size="sm" Variant="secondary" OnClick="@(() => Copy(Endpoint, "Endpoint"))" /><span class="empty:hidden text-xs @(EndpointCopyFailed ? "text-app-warning" : "text-app-muted")" role="status">@EndpointCopyMessage</span></div>
         </SettingRow>
         <pre class="overflow-x-auto rounded-ctl bg-app-surface-2 p-3 text-xs"><code>{"cmd":"get_devices","auth_key":"YOUR_KEY"}</code></pre>
     </Card>
@@ -51,7 +53,7 @@
 </div>
 
 @code {
-    private WebSocketControlServer Server => PluginServiceLocator.GetRequiredService<WebSocketControlServer>(WebSocketControlPlugin.PluginId);
+    private WebSocketControlServer Server { get; set; } = null!;
     private bool IsDirty => Enabled != Server.Settings.Enabled || Port != Server.Settings.Port || AuthKey != Server.Settings.AuthKey;
     private bool HasSaved;
     private bool KeyCopyFailed;
@@ -78,6 +80,7 @@
 
     protected override void OnInitialized()
     {
+        Server = PluginServiceLocator.GetRequiredService<WebSocketControlServer>(WebSocketControlPlugin.PluginId);
         Enabled = Server.Settings.Enabled;
         Port = Server.Settings.Port;
         AuthKey = Server.Settings.AuthKey;

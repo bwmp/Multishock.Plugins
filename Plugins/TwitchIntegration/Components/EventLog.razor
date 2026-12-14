@@ -45,8 +45,8 @@
 </Card>
 
 @code {
-    private EventLogService LogService => PluginServiceLocator.GetRequiredService<EventLogService>(TwitchIntegrationPlugin.PluginId);
-    private TwitchEventSubService TwitchService => PluginServiceLocator.GetRequiredService<TwitchEventSubService>(TwitchIntegrationPlugin.PluginId);
+    private EventLogService LogService { get; } = PluginServiceLocator.GetRequiredService<EventLogService>(TwitchIntegrationPlugin.PluginId);
+    private TwitchEventSubService TwitchService { get; } = PluginServiceLocator.GetRequiredService<TwitchEventSubService>(TwitchIntegrationPlugin.PluginId);
     private readonly CancellationTokenSource _refreshCts = new();
     private IReadOnlyList<EventLogService.LogEntry> _entries = [];
     private Task? _refreshTask;

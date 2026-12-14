@@ -1,7 +1,7 @@
 using System.Globalization;
 using MultiShock.PluginSdk.Components;
 
-namespace FanslyIntegration.Components.Shared;
+namespace MultiShock.Plugins.Shared;
 
 internal static class ActionOptions
 {
@@ -67,6 +67,18 @@ internal static class ActionOptions
         return needShockers == 0
             ? new(ReactionStatus.Ready, $"{on} of {configs.Count} on")
             : new(ReactionStatus.Attention, $"{on} on · {Needs(needShockers, "shockers")}");
+    }
+
+    public static ReactionSummary SummarizeRules(bool enabled, int ruleCount, int rulesOn, params (int Count, string What)[] problems)
+    {
+        if (!enabled) return ReactionSummary.Off;
+        if (ruleCount == 0) return new(ReactionStatus.Off, "No rules");
+        if (rulesOn == 0) return new(ReactionStatus.Attention, "No rules on");
+
+        var parts = problems.Where(p => p.Count > 0).Select(p => Needs(p.Count, p.What)).ToList();
+        return parts.Count == 0
+            ? new(ReactionStatus.Ready, Count(rulesOn, "rule on", "rules on"))
+            : new(ReactionStatus.Attention, string.Join(" · ", [$"{rulesOn} on", .. parts]));
     }
 }
 

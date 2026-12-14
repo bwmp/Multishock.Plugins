@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "com.multishock.throneintegration",
   "name": "Throne",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "entryPoint": "ThroneIntegration.dll",
   "description": "Fire a flow trigger for Throne wishlist gifts and crowdfund contributions.",
   "sdkVersion": "1.18.0",

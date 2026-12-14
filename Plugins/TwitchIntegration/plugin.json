@@ -6,6 +6,6 @@
   "version": "1.4.0",
   "entryPoint": "TwitchIntegration.dll",
   "description": "Run shocker reactions and flow triggers from Twitch cheers, subscriptions, follows, hype trains and channel points.",
-  "sdkVersion": "1.17.0",
+  "sdkVersion": "1.18.0",
   "platforms": ["win-x64", "linux-x64"]
 }

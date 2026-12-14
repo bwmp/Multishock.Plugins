@@ -5,6 +5,6 @@
   "version": "0.1.0",
   "entryPoint": "JoystickIntegration.dll",
   "description": "Run shocker reactions and flow triggers from Joystick.tv tips, tip menu items, follows and subscriptions.",
-  "sdkVersion": "1.15.0",
+  "sdkVersion": "1.18.0",
   "platforms": ["win-x64"]
 }

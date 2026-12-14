@@ -6,7 +6,7 @@
   "version": "1.4.0",
   "entryPoint": "ImageDetection.dll",
   "description": "Watch your screen for images, health bars and text, and send shocks, vibrations or beeps when they appear.",
-  "sdkVersion": "1.17.0",
+  "sdkVersion": "1.18.0",
   "platforms": [
     "osx-x64",
     "osx-arm64"

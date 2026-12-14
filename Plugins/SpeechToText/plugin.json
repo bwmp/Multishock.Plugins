@@ -6,6 +6,6 @@
   "version": "1.3.0",
   "entryPoint": "SpeechToText.dll",
   "description": "Use recognized words and sentences to trigger flows.",
-  "sdkVersion": "1.17.0",
+  "sdkVersion": "1.18.0",
   "platforms": ["win-x64", "linux-x64"]
 }

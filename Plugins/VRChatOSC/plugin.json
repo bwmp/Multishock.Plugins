@@ -6,6 +6,6 @@
   "version": "1.3.0",
   "entryPoint": "VRChatOSC.dll",
   "description": "Send OSC messages and use incoming avatar parameters in flows.",
-  "sdkVersion": "1.17.0",
+  "sdkVersion": "1.18.0",
   "platforms": ["win-x64", "linux-x64"]
 }

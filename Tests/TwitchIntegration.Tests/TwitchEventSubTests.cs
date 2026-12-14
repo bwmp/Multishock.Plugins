@@ -305,6 +305,7 @@ public sealed class TwitchEventSubTests
         private readonly ConcurrentBag<WebSocket> _accepted = [];
         private volatile TaskCompletionSource<WebSocket> _socket = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Task _listenTask;
+        private volatile bool _stopping;
         private int _subscriptionCount;
         private int _connectionCount;
         public string WebSocketUrl { get; }
@@ -329,7 +330,7 @@ public sealed class TwitchEventSubTests
         {
             try
             {
-                while (_listener.IsListening)
+                while (!_stopping)
                 {
                     var context = await _listener.GetContextAsync();
                     if (context.Request.IsWebSocketRequest)
@@ -349,8 +350,8 @@ public sealed class TwitchEventSubTests
                     }
                 }
             }
-            catch (HttpListenerException) when (!_listener.IsListening) { }
-            catch (ObjectDisposedException) when (!_listener.IsListening) { }
+            catch (HttpListenerException) when (_stopping) { }
+            catch (ObjectDisposedException) when (_stopping) { }
         }
 
         public async Task DropConnectionAsync()
@@ -385,9 +386,17 @@ public sealed class TwitchEventSubTests
 
         public async ValueTask DisposeAsync()
         {
+            // Windows can abort GetContextAsync before Close updates IsListening.
+            _stopping = true;
             _listener.Close();
-            foreach (var socket in _accepted) socket.Dispose();
-            await _listenTask;
+            try
+            {
+                await _listenTask;
+            }
+            finally
+            {
+                foreach (var socket in _accepted) socket.Dispose();
+            }
         }
     }
 }

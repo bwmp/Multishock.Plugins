@@ -31,7 +31,7 @@
                      ValueChanged="@(value => MinimumConfidence = value)" Error="@MinimumConfidenceError" /></SettingRow>
 </Card>
 <Card Title="Model" Description="Choose a supported model or supply a local model file.">
-    <SettingRow Label="Whisper model" Description="Larger models use more memory and take longer to load."><Select Class="[&_label]:sr-only" Label="Whisper model" TValue="string" Value="@WhisperModel" ValueChanged="@(value => WhisperModel = value ?? "TinyEn")" Options="ModelOptions" /></SettingRow>
+    <SettingRow Label="Whisper model" Description="Larger models use more memory and take longer to load."><Select Class="[&_label]:sr-only" Label="Whisper model" TValue="string" Value="@WhisperModel" ValueChanged="@(value => WhisperModel = value ?? SpeechToTextSettingsService.DefaultWhisperModel)" Options="ModelOptions" /></SettingRow>
     <SettingRow Label="Auto-download model when missing" Description="Download the selected model if it is not stored locally."><Toggle AriaLabel="Auto-download model when missing"
             Value="DownloadModelIfMissing"
             ValueChanged="ToggleDownloadModelIfMissing" /></SettingRow>
@@ -57,13 +57,13 @@
                      Step="50"
                      ValueChanged="@(value => RestartDelayMs = value)" Error="@RestartDelayMsError" Suffix="ms" /></SettingRow>
 
-    <SettingRow Label="Segment duration" Description="Audio length sent to recognition in each segment."><NumberInput Class="[&_label]:sr-only" Label="Segment duration"
+    <SettingRow Label="Segment duration" Description="Voice activity detection ends a phrase after a 400 ms pause. This sets the maximum audio length per segment."><NumberInput Class="[&_label]:sr-only" Label="Segment duration"
                      Value="SegmentDurationMs"
                      Min="1000"
                      Max="10000"
                      Step="250"
                      ValueChanged="@(value => SegmentDurationMs = value)" Error="@SegmentDurationMsError" Suffix="ms" /></SettingRow>
-    <SettingRow Label="Silence threshold" Description="Average energy is measured from 0 to 1; higher thresholds skip more audio. Supported threshold: 0.0001 to 0.05."><NumberInput Class="[&_label]:sr-only" Label="Silence threshold"
+    <SettingRow Label="Silence threshold" Description="Lower this if quiet speech is missed. Raise it to ignore more background sound."><NumberInput Class="[&_label]:sr-only" Label="Silence threshold"
                      Value="SilenceEnergyThreshold"
                      Min="0.0001"
                      Max="0.05"
@@ -128,7 +128,7 @@
     private string Culture = "en-US";
     private double? MinimumConfidence = 0.1;
     private double? RestartDelayMs = 2000;
-    private string WhisperModel = "TinyEn";
+    private string WhisperModel = SpeechToTextSettingsService.DefaultWhisperModel;
     private bool DownloadModelIfMissing = true;
     private string WhisperModelPath = string.Empty;
     private double? SegmentDurationMs = 3500;

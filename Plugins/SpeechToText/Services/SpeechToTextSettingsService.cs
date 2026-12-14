@@ -5,6 +5,7 @@ namespace SpeechToText.Services;
 
 public class SpeechToTextSettingsService
 {
+    internal const string DefaultWhisperModel = nameof(Whisper.net.Ggml.GgmlType.BaseEn);
     private const string ConfigFileName = "speech-to-text-config.json";
 
     private readonly string _configPath;
@@ -24,7 +25,7 @@ public class SpeechToTextSettingsService
 
         public int RestartDelayMs { get; set; } = 2000;
 
-        public string WhisperModel { get; set; } = "TinyEn";
+        public string WhisperModel { get; set; } = DefaultWhisperModel;
 
         public string WhisperModelPath { get; set; } = "";
 
@@ -105,10 +106,10 @@ public class SpeechToTextSettingsService
 
     public string WhisperModel
     {
-        get => string.IsNullOrWhiteSpace(_state.WhisperModel) ? "TinyEn" : _state.WhisperModel;
+        get => string.IsNullOrWhiteSpace(_state.WhisperModel) ? DefaultWhisperModel : _state.WhisperModel;
         set
         {
-            _state.WhisperModel = string.IsNullOrWhiteSpace(value) ? "TinyEn" : value.Trim();
+            _state.WhisperModel = string.IsNullOrWhiteSpace(value) ? DefaultWhisperModel : value.Trim();
             SaveConfig();
         }
     }

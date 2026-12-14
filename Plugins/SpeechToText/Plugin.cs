@@ -65,7 +65,7 @@ public class SpeechToTextPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProv
         ["minimumConfidence"] = 0.1,
         ["autoRestartOnFailure"] = true,
         ["restartDelayMs"] = 2000,
-        ["whisperModel"] = "TinyEn",
+        ["whisperModel"] = SpeechToTextSettingsService.DefaultWhisperModel,
         ["whisperModelPath"] = "",
         ["downloadModelIfMissing"] = true,
         ["segmentDurationMs"] = 3500,

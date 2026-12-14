@@ -13,6 +13,19 @@ public sealed class ConfigTests : IDisposable
 {
     private readonly DirectoryInfo _temp = Directory.CreateTempSubdirectory("multishock-plugins-");
 
+    [Fact]
+    public void SpeechDefaultsToBaseEnglishAndPreservesSavedModel()
+    {
+        var host = CreateHost();
+        var settings = new SpeechToText.Services.SpeechToTextSettingsService(host);
+        Assert.Equal("BaseEn", settings.WhisperModel);
+        Assert.Equal("BaseEn", new SpeechToText.SpeechToTextPlugin().GetDefaultSettings()!["whisperModel"]);
+        settings.WhisperModel = "TinyEn";
+        Assert.Equal("TinyEn", new SpeechToText.Services.SpeechToTextSettingsService(host).WhisperModel);
+        settings.WhisperModel = " ";
+        Assert.Equal("BaseEn", settings.WhisperModel);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -9,17 +9,16 @@ namespace SpeechToText.Services;
 
 public sealed class SpeechRecognitionService : IAsyncDisposable
 {
-    private const int SampleRate = 16000;
+    private const int SampleRate = VoiceActivityDetector.SampleRate;
     private const int Channels = 1;
     private const int BitsPerSample = 16;
 
     private readonly SpeechToTextSettingsService _settings;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _sampleLock = new();
-    private readonly List<float> _sampleBuffer = [];
+    private VoiceActivityDetector? _detector;
 
     private CancellationTokenSource? _cts;
-    private Task? _segmentationTask;
     private Task? _transcriptionTask;
     private Channel<TranscriptionChunk>? _chunks;
 
@@ -144,7 +143,7 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
             });
 
             _transcriptionTask = Task.Run(() => RunTranscriptionLoopAsync(_cts.Token), CancellationToken.None);
-            _segmentationTask = Task.Run(() => RunSegmentationLoopAsync(_cts.Token), CancellationToken.None);
+            _detector = new VoiceActivityDetector(_settings.SegmentDurationMs, _settings.SilenceEnergyThreshold);
 
             var selectedInputDevice = ResolveInputDevice();
 
@@ -246,9 +245,9 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
             throw new FileNotFoundException($"Configured Whisper model was not found: {fullConfiguredPath}");
         }
 
-        if (!Enum.TryParse<GgmlType>(_settings.WhisperModel, true, out var modelType))
+        if (!Enum.TryParse<GgmlType>(_settings.WhisperModel, true, out var modelType) || !Enum.IsDefined(modelType))
         {
-            modelType = GgmlType.TinyEn;
+            modelType = GgmlType.BaseEn;
         }
 
         var modelsDirectory = Path.Combine(_settings.PluginDataPath, "models");
@@ -283,36 +282,6 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
         File.Move(tempPath, modelPath);
         PublishStatus($"Whisper model downloaded to '{modelPath}'");
         return modelPath;
-    }
-
-    private async Task RunSegmentationLoopAsync(CancellationToken cancellationToken)
-    {
-        if (_chunks == null)
-        {
-            return;
-        }
-
-        var segmentSamples = (int)(SampleRate * (_settings.SegmentDurationMs / 1000.0));
-        segmentSamples = Math.Max(segmentSamples, SampleRate);
-
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            await Task.Delay(180, cancellationToken);
-
-            var segment = TryTakeSegment(segmentSamples);
-            if (segment == null)
-            {
-                continue;
-            }
-
-            var rmsEnergy = CalculateRmsEnergy(segment);
-            if (rmsEnergy < _settings.SilenceEnergyThreshold)
-            {
-                continue;
-            }
-
-            await _chunks.Writer.WriteAsync(new TranscriptionChunk(segment), cancellationToken);
-        }
     }
 
     private async Task RunTranscriptionLoopAsync(CancellationToken cancellationToken)
@@ -384,22 +353,7 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
         }
     }
 
-    private float[]? TryTakeSegment(int targetSamples)
-    {
-        lock (_sampleLock)
-        {
-            if (_sampleBuffer.Count < targetSamples)
-            {
-                return null;
-            }
-
-            var segment = _sampleBuffer.Take(targetSamples).ToArray();
-            _sampleBuffer.RemoveRange(0, targetSamples);
-            return segment;
-        }
-    }
-
-    private void OnDataAvailable(object? _, WaveInEventArgs e)
+    private void OnDataAvailable(object? sender, WaveInEventArgs e)
     {
         var samples = e.BytesRecorded / 2;
         if (samples <= 0)
@@ -411,18 +365,15 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
 
         lock (_sampleLock)
         {
-            for (var i = 0; i < e.BytesRecorded; i += 2)
+            if (_detector == null || _chunks == null || !ReferenceEquals(sender, _waveIn)) return;
+
+            for (var i = 0; i + 1 < e.BytesRecorded; i += 2)
             {
                 short sample = (short)(e.Buffer[i] | (e.Buffer[i + 1] << 8));
                 var normalized = sample / 32768f;
-                _sampleBuffer.Add(normalized);
+                if (_detector.AddSample(normalized) is { } phrase)
+                    _chunks.Writer.TryWrite(new TranscriptionChunk(phrase));
                 sumSquares += normalized * normalized;
-            }
-
-            var maxSamplesToKeep = SampleRate * 30;
-            if (_sampleBuffer.Count > maxSamplesToKeep)
-            {
-                _sampleBuffer.RemoveRange(0, _sampleBuffer.Count - maxSamplesToKeep);
             }
         }
 
@@ -505,17 +456,13 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
             _chunks.Writer.TryComplete();
         }
 
-        var segmentationTask = _segmentationTask;
-        _segmentationTask = null;
-        await AwaitTask(segmentationTask);
-
         var transcriptionTask = _transcriptionTask;
         _transcriptionTask = null;
         await AwaitTask(transcriptionTask);
 
         lock (_sampleLock)
         {
-            _sampleBuffer.Clear();
+            _detector = null;
         }
 
         _chunks = null;
@@ -556,22 +503,6 @@ public sealed class SpeechRecognitionService : IAsyncDisposable
         catch
         {
         }
-    }
-
-    private static double CalculateRmsEnergy(float[] samples)
-    {
-        if (samples.Length == 0)
-        {
-            return 0.0;
-        }
-
-        double sum = 0;
-        for (var i = 0; i < samples.Length; i++)
-        {
-            sum += samples[i] * samples[i];
-        }
-
-        return Math.Sqrt(sum / samples.Length);
     }
 
     private void PublishInputLevel(double level, bool force = false)

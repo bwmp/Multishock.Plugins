@@ -4,6 +4,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="PortablePlugins.Tests" />
         <PackageReference Include="NAudio" />
         <PackageReference Include="Whisper.net" />
         <PackageReference Include="Whisper.net.Runtime" />

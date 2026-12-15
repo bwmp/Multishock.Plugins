@@ -39,7 +39,7 @@ public sealed class SetRedeemEnabledNode : IFlowProcessNode
         ["rewardId"] = FlowProperty.Select("Reward",
             _cachedRewardOptions.Count > 0 ? _cachedRewardOptions : 
             [
-                new FlowPropertyOption { Value = "", Label = "Loading rewards..." }
+                new FlowPropertyOption { Value = "", Label = "Loading rewards…" }
             ],
             "", 
             "The channel point reward to control (can be overridden by input port)"),
@@ -116,7 +116,7 @@ public sealed class SetRedeemEnabledNode : IFlowProcessNode
                 });
             }
 
-            var token = authService.StoredToken;
+            var token = await authService.GetAccessTokenAsync(cancellationToken);
             if (string.IsNullOrEmpty(token))
             {
                 TwitchIntegrationPlugin.Logger?.LogWarning("SetRedeemEnabled: No OAuth token available");
@@ -128,9 +128,7 @@ public sealed class SetRedeemEnabledNode : IFlowProcessNode
                 });
             }
 
-            var baseUrl = authService.UseLocalCli
-                ? TwitchConstants.HelixApiBaseUrlLocal
-                : TwitchConstants.HelixApiBaseUrl;
+            var baseUrl = authService.HelixApiBaseUrl;
 
             using var httpClient = new HttpClient();
 
@@ -161,7 +159,7 @@ public sealed class SetRedeemEnabledNode : IFlowProcessNode
             // Update the reward
             var updateUrl = $"{baseUrl}/channel_points/custom_rewards?broadcaster_id={userId}&id={rewardId}";
 
-            var requestBody = new { is_paused = isPaused };
+            var requestBody = new Dictionary<string, bool> { ["is_paused"] = isPaused };
             var json = JsonSerializer.Serialize(requestBody);
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 
@@ -236,15 +234,13 @@ public sealed class SetRedeemEnabledNode : IFlowProcessNode
             }
 
             var userId = twitchService.CurrentUserId;
-            var token = authService.StoredToken;
+            var token = await authService.GetAccessTokenAsync(cancellationToken);
             if (string.IsNullOrEmpty(userId) || string.IsNullOrEmpty(token))
             {
                 return;
             }
 
-            var baseUrl = authService.UseLocalCli
-                ? TwitchConstants.HelixApiBaseUrlLocal
-                : TwitchConstants.HelixApiBaseUrl;
+            var baseUrl = authService.HelixApiBaseUrl;
 
             // Fetch only manageable rewards from Twitch API
             using var httpClient = new HttpClient();

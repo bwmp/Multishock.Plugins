@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+    <PropertyGroup>
+        <PluginVersion>0.1.0</PluginVersion> <!-- x-release-please-version -->
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Compile Include="../../Shared/WebSocketTextReader.cs" Link="Shared/WebSocketTextReader.cs" />
+        <Compile Include="../../Shared/PluginSecrets.cs" Link="Shared/PluginSecrets.cs" />
+        <Using Include="FanslyIntegration.Services.TipReactionsConfigService" Alias="TipEditorService" />
+        <Content Include="../../Shared/StreamActions/TipBracketEditor.razor" Link="Components/Shared/TipBracketEditor.razor" />
+    </ItemGroup>
+    <Import Project="../../Shared/EventReactions.props" />
+</Project>

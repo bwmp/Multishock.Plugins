@@ -10,14 +10,14 @@ namespace OBSIntegration;
 /// <summary>
 /// A MultiShock plugin to allow controlling parts of OBS through MultiShock.
 /// </summary>
-public class OBSIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider
+public class OBSIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider
 {
     // ========== PLUGIN METADATA ==========
     public static readonly string PluginId = "com.multishock.obsintegration";
     public string Id => PluginId;
-    public string Name => "OBS Integration";
+    public string Name => "OBS";
     public string Version => BuildStamp.Version;
-    public string Description => "Control OBS Studio through MultiShock - toggle sources, switch scenes, and more";
+    public string Description => "Connect to OBS Studio to switch scenes, toggle sources and react to stream events from a flow.";
 
     private ObsWebSocketService? _obsService;
     private ObsConfigService? _configService;
@@ -61,7 +61,8 @@ public class OBSIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRoutePr
 
     // ========== CONFIGURATION (IConfigurablePlugin) ==========
 
-    public Type? GetConfigurationComponentType() => typeof(PluginConfigComponent);
+    // Connection settings live on the OBS page itself.
+    public Type? GetConfigurationComponentType() => null;
 
     public Dictionary<string, object?>? GetDefaultSettings() => new()
     {
@@ -94,11 +95,32 @@ public class OBSIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRoutePr
 
     // ========== NAVIGATION (IPluginRouteProvider) ==========
 
+    public IEnumerable<GuidedSetupDefinition> GetGuidedSetups() =>
+    [
+        new GuidedSetupDefinition(
+            Id: "obsintegration-setup",
+            Title: "Connect OBS Studio",
+            Description: "Set up the WebSocket server and verify the connection.",
+            StartRoute: "/obsintegration",
+            Steps:
+            [
+                new GuidedSetupStep("obs-server", "Enable the WebSocket server",
+                    "In OBS Studio, open Tools, then WebSocket Server Settings. Enable the server, apply your changes and note the port and password. Expand this section for instructions.",
+                    "[data-guided-setup='obs-server']", GuidedSetupNextMode.Manual),
+                new GuidedSetupStep("obs-address", "Enter the connection details",
+                    "Use localhost if OBS runs on this computer. Match the server port (usually 4455) and enter the password from OBS. Save changes before reconnecting.",
+                    "[data-guided-setup='obs-address']", GuidedSetupNextMode.Manual),
+                new GuidedSetupStep("obs-connect", "Check the OBS connection",
+                    "Choose Connect and look for Connected and the OBS version. If the connection fails, check the settings against OBS. Selecting a scene will change the live scene.",
+                    "[data-guided-setup='obs-connect']", GuidedSetupNextMode.Manual)
+            ])
+    ];
+
     public IEnumerable<NavigationItem> GetNavigationItems() =>
     [
         new NavigationItem
         {
-            Text = "OBS Integration",
+            Text = "OBS",
             Href = "/obsintegration",
             Icon = "monitor",
             Order = 50
@@ -128,8 +150,3 @@ public class OBSIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRoutePr
     }
 }
 
-/// <summary>
-/// Settings UI component placeholder.
-/// Replace with a real .razor component for a full settings UI.
-/// </summary>
-public class PluginConfigComponent { }

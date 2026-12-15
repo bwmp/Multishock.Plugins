@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
-      paths_released: ${{ steps.transform.outputs.matrix }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
     steps:
       - uses: googleapis/release-please-action@v4
         id: release
@@ -26,95 +26,103 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-      - name: Debug release outputs
-        if: ${{ steps.release.outputs.releases_created }}
-        run: |
-          echo "releases_created: ${{ steps.release.outputs.releases_created }}"
-          echo "paths_released: ${{ steps.release.outputs.paths_released }}"
-          echo "All outputs:"
-          echo '${{ toJSON(steps.release.outputs) }}'
-
-      - name: Transform paths for matrix
-        id: transform
-        if: ${{ steps.release.outputs.releases_created }}
-        run: |
-          echo "Raw paths: ${{ steps.release.outputs.paths_released }}"
-          # Transform ["path1", "path2"] to [{"path": "path1"}, {"path": "path2"}]
-          PATHS='${{ steps.release.outputs.paths_released }}'
-          
-          # Check if PATHS is empty or null
-          if [ -z "$PATHS" ] || [ "$PATHS" = "null" ]; then
-            echo "No paths to process"
-            echo "matrix=[]" >> $GITHUB_OUTPUT
-            exit 0
-          fi
-          
-          MATRIX=$(echo "$PATHS" | jq -c 'map({"path": .})')
-          echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
-          echo "Transformed matrix: $MATRIX"
-
   build-releases:
     needs: release-please
     if: ${{ needs.release-please.outputs.releases_created == 'true' }}
-    runs-on: windows-latest
     strategy:
       matrix:
-        plugin: ${{ fromJson(needs.release-please.outputs.paths_released) }}
+        include:
+          - platform: win-x64
+            runner: windows-latest
+          - platform: linux-x64
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
 
-      - name: Get plugin info
-        id: plugin-info
+      - name: Check release metadata and starter
         shell: pwsh
-        run: |
-          $path = "${{ matrix.plugin.path }}"
-          $pluginName = Split-Path -Leaf $path
-          $versions = Get-Content .release-please-manifest.json -Raw | ConvertFrom-Json
-          $version = $versions.$path
+        run: ./scripts/test-plugin-sdk.ps1
 
-          if (-not $version) {
-            Write-Error "Version for '$path' was not found in .release-please-manifest.json"
-            exit 1
-          }
-
-          echo "plugin_name=$pluginName" >> $env:GITHUB_OUTPUT
-          echo "version=$version" >> $env:GITHUB_OUTPUT
-
-      - name: Build validated release package
-        shell: pwsh
-        run: ./scripts/release-plugins.ps1 -Plugin "${{ steps.plugin-info.outputs.plugin_name }}"
-
-      - name: Upload release asset
-        uses: softprops/action-gh-release@v2
+      - name: Cache Linux image detection runtime
+        if: runner.os == 'Linux'
+        id: cv-cache
+        uses: actions/cache@v5
         with:
-          tag_name: ${{ steps.plugin-info.outputs.plugin_name }}-v${{ steps.plugin-info.outputs.version }}
-          files: |
-            releases/${{ steps.plugin-info.outputs.plugin_name }}-${{ steps.plugin-info.outputs.version }}.msplugin
-            releases/${{ steps.plugin-info.outputs.plugin_name }}-${{ steps.plugin-info.outputs.version }}.msplugin.sha256
-          fail_on_unmatched_files: true
+          path: Plugins/ImageDetection/native/linux-x64
+          key: linux-cvextern-${{ hashFiles('Plugins/ImageDetection/native/build-linux-cvextern.sh') }}
+
+      - name: Build Linux image detection runtime
+        if: runner.os == 'Linux' && steps.cv-cache.outputs.cache-hit != 'true'
+        run: bash Plugins/ImageDetection/native/build-linux-cvextern.sh
+
+      - name: Build release packages and platform catalog
+        shell: pwsh
+        run: ./scripts/release-plugins.ps1 -Platform ${{ matrix.platform }}
+
+      - name: Verify release packages and plugin lifecycle
+        env:
+          LINUX_PLUGIN_PACKAGE_DIR: ${{ github.workspace }}/releases
+          WINDOWS_PLUGIN_PACKAGE_DIR: ${{ github.workspace }}/releases
+        run: dotnet test Tests/PortablePlugins.Tests/PortablePlugins.Tests.csproj -c Release --nologo -p:SkipPluginPackaging=true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-catalog
+          path: |
+            releases/*.msplugin
+            releases/*.msplugin.sha256
+            releases/plugin-index*.json
+          if-no-files-found: error
 
   publish-catalog:
-    needs:
-      - release-please
-      - build-releases
-    if: ${{ needs.release-please.outputs.releases_created == 'true' && needs.build-releases.result == 'success' }}
+    needs: [release-please, build-releases]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - name: Download both platform catalogs and their verified packages
+        uses: actions/download-artifact@v4
         with:
-          dotnet-version: '10.0.x'
+          pattern: '*-catalog'
+          merge-multiple: true
+          path: releases
 
-      - name: Build installable packages and catalog
+      - name: Combine catalogs and verify package hashes
         shell: pwsh
-        run: ./scripts/release-plugins.ps1
+        run: |
+          $catalog = Get-Content releases/plugin-index.json -Raw | ConvertFrom-Json
+          $linux = Get-Content releases/plugin-index.linux-x64.json -Raw | ConvertFrom-Json
+          $catalog.plugins = @($catalog.plugins) + @($linux.plugins)
+          foreach ($plugin in $catalog.plugins) {
+            $file = ([uri]$plugin.downloadUrl).Segments[-1]
+            $hash = (Get-FileHash -LiteralPath "releases/$file" -Algorithm SHA256).Hash
+            if ($hash -ne $plugin.sha256 -or (Get-Content -LiteralPath "releases/$file.sha256" -Raw).Trim() -ne "$hash  $file") {
+              throw "Package checksum mismatch for $file"
+            }
+          }
+          $catalog | ConvertTo-Json -Depth 8 | Set-Content releases/plugin-index.json -Encoding utf8
+
+      - name: Attach the same packages to versioned releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_PATHS: ${{ needs.release-please.outputs.paths_released }}
+        run: |
+          $catalog = Get-Content releases/plugin-index.json -Raw | ConvertFrom-Json
+          foreach ($path in ($env:RELEASE_PATHS | ConvertFrom-Json)) {
+            $packages = @($catalog.plugins | Where-Object { "Plugins/$($_.name)" -eq $path })
+            if (-not $packages.Count) { throw "No catalog package for $path" }
+            foreach ($plugin in $packages) {
+              $file = "releases/$(([uri]$plugin.downloadUrl).Segments[-1])"
+              gh release upload "$($plugin.name)-v$($plugin.version)" $file "$file.sha256" --clobber
+              if ($LASTEXITCODE -ne 0) { throw "Failed to upload $file" }
+            }
+          }
 
       - name: Publish installable catalog release
         uses: softprops/action-gh-release@v2

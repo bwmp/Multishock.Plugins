@@ -1,12 +1,11 @@
 {
   "manifestVersion": 2,
+  "hotReload": true,
   "id": "com.multishock.twitchintegration",
-  "name": "Twitch Integration",
+  "name": "Twitch",
   "version": "1.4.0",
   "entryPoint": "TwitchIntegration.dll",
-  "description": "Twitch EventSub integration for channel events like cheers, subs, follows, raids, and more",
-  "sdkVersion": "1.13.0",
-  "platforms": [
-    "win-x64"
-  ]
+  "description": "Run shocker reactions and flow triggers from Twitch cheers, subscriptions, follows, hype trains and channel points.",
+  "sdkVersion": "1.18.0",
+  "platforms": ["win-x64", "linux-x64"]
 }

@@ -4,53 +4,51 @@
 @inject NavigationManager NavManager
 @implements IDisposable
 
-<div class="p-6 pb-0">
-    <div class="flex items-center justify-between mb-6">
-        <div class="flex items-center gap-3 min-w-0">
-            @if (!string.IsNullOrEmpty(SelectedModule))
-            {
-                <button class="p-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 transition-colors"
-                        @onclick="GoBack"
-                        title="Back to modules">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                    </svg>
-                </button>
-            }
+<PageHeader Title="@GetPageTitle()"
+            Icon="@(SelectedModuleData == null ? "scan-eye" : null)"
+            Description="@GetPageDescription()"
+            Breadcrumb="@(SelectedModuleData == null ? null : BackToModules)">
+    <Meta>
+        @if (IsRunning)
+        {
+            <span role="status" class="chip chip-ok"><span class="status-dot bg-app-success"></span> Running</span>
+        }
+        else
+        {
+            <span role="status" class="chip chip-neutral"><span class="status-dot bg-app-subtle"></span> Stopped</span>
+        }
+    </Meta>
+    <Actions>
+        @if (SelectedModuleData is { } module)
+        {
+            <Toggle Label="Module enabled" Value="module.Enabled" ValueChanged="OnModuleEnabledChanged" />
+        }
+        else
+        {
+            <Button Text="Settings" Icon="settings" Variant="ghost" OnClick="@(() => NavManager.NavigateTo($"settings/plugins?open={ImageDetectionPlugin.PluginId}"))" />
+            <Button Text="Recent detections" Icon="history" Variant="secondary" OnClick="OpenRecentDetections" />
+        }
+        <Button Text="@(IsRunning ? "Stop detection" : "Start detection")"
+                Icon="@(IsRunning ? "square" : "play")"
+                Variant="@(IsRunning ? "secondary" : "primary")"
+                OnClick="ToggleDetection" />
+    </Actions>
+</PageHeader>
 
-            <h1 class="text-2xl font-bold truncate">@GetPageTitle()</h1>
-        </div>
+@if (ConfigService.ConfigError is { } configError)
+{
+    <Alert Variant="danger" Class="mb-4">@configError</Alert>
+}
 
-        <div class="flex items-center gap-3">
-            <Button Text="Recent Detections"
-                    Variant="secondary"
-                    OnClick="OpenRecentDetections" />
-
-            <div class="flex items-center gap-2 px-3 py-1.5 rounded-full @(IsRunning ? "bg-green-500/20" : "bg-red-500/20")">
-                <span class="w-2 h-2 rounded-full @(IsRunning ? "bg-green-500 animate-pulse" : "bg-red-500")"></span>
-                <span class="text-sm font-medium @(IsRunning ? "text-green-400" : "text-red-400")">
-                    @(IsRunning ? "Running" : "Stopped")
-                </span>
-            </div>
-
-            <Button Text="@(IsRunning ? "Stop Detection" : "Start Detection")"
-                    Variant="@(IsRunning ? "danger" : "primary")"
-                    OnClick="ToggleDetection" />
-        </div>
-    </div>
-
-    @if (!string.IsNullOrWhiteSpace(ErrorMessage))
-    {
-        <div class="mb-4 p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 flex items-center justify-between">
-            <span>@ErrorMessage</span>
-            <button @onclick="ClearErrorMessage" class="text-red-400 hover:text-red-300" title="Dismiss error">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-            </button>
-        </div>
-    }
-</div>
+@if (!string.IsNullOrWhiteSpace(ErrorMessage))
+{
+    <Alert Variant="danger" Class="mb-4">
+        <ChildContent>@ErrorMessage</ChildContent>
+        <Actions>
+            <Button Icon="x" Size="icon-sm" Variant="ghost" AriaLabel="Dismiss error" Title="Dismiss error" OnClick="ClearErrorMessage" />
+        </Actions>
+    </Alert>
+}
 
 @if (string.IsNullOrEmpty(SelectedModule))
 {
@@ -82,19 +80,39 @@ else
         ConfigService.ConfigurationChanged -= OnConfigChanged;
     }
 
-    private string GetPageTitle()
+    private DetectionModule? SelectedModuleData =>
+        !string.IsNullOrEmpty(SelectedModule) && ConfigService.Modules.TryGetValue(SelectedModule, out var module)
+            ? module
+            : null;
+
+    private string GetPageTitle() => SelectedModuleData?.Name ?? "Image detection";
+
+    private string GetPageDescription()
     {
-        if (string.IsNullOrEmpty(SelectedModule))
+        if (SelectedModuleData is not { } module)
         {
-            return "Image Detection";
+            return "Watch your screen for images, health bars and text, and send shocks, vibrations or beeps when they appear.";
         }
 
-        if (ConfigService.Modules.TryGetValue(SelectedModule, out var module))
-        {
-            return module.Name;
-        }
+        return string.IsNullOrWhiteSpace(module.Description)
+            ? "Targets in this module. Changes save automatically."
+            : module.Description;
+    }
 
-        return "Image Detection";
+    private RenderFragment BackToModules => __builder =>
+    {
+        <button type="button" class="inline-flex items-center gap-1 rounded-ctl hover:text-app-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-app-primary" @onclick="GoBack">
+            <LucideIcon Name="arrow-left" Size="12" />
+            Image detection
+        </button>
+    };
+
+    private void OnModuleEnabledChanged(bool enabled)
+    {
+        if (SelectedModule != null)
+        {
+            ConfigService.SetModuleEnabled(SelectedModule, enabled);
+        }
     }
 
     private Task ToggleDetection() => DetectionService.ToggleAsync();

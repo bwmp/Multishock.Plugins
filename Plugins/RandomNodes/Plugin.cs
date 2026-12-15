@@ -19,11 +19,11 @@ public class RandomNodesPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvi
 
     public string Id => PluginId;
 
-    public string Name => "Random Nodes";
+    public string Name => "Random nodes";
 
     public string Version => BuildStamp.Version;
 
-    public string Description => "A grab bag of random utility nodes for MultiShock";
+    public string Description => "Add media status, randomness, text checks, time and delays to flows.";
 
     private static ILogger? _logger;
 
@@ -34,7 +34,15 @@ public class RandomNodesPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvi
 
     public void ConfigureServices(IServiceCollection services)
     {
-        services.AddSingleton<WindowsMediaSessionService>();
+#if WINDOWS
+        // The catalog package is built on Windows but also runs on Linux and macOS.
+        if (OperatingSystem.IsWindows())
+        {
+            services.AddSingleton<ISystemMediaSessionService, WindowsMediaSessionService>();
+            return;
+        }
+#endif
+        services.AddSingleton<ISystemMediaSessionService, ProcessMediaSessionService>();
     }
 
     public void Initialize(IServiceProvider sp)
@@ -72,9 +80,9 @@ public class RandomNodesPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvi
     [
         new NavigationItem
         {
-            Text = "Random Nodes",
+            Text = "Random nodes",
             Href = "/randomnodes",
-            Icon = "plug",
+            Icon = "shuffle",
             Order = 50
         }
     ];

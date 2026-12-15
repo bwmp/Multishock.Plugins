@@ -1,0 +1,10 @@
+{
+  "manifestVersion": 2,
+  "id": "com.multishock.streamlabsintegration",
+  "name": "Streamlabs",
+  "version": "0.1.0",
+  "entryPoint": "StreamlabsIntegration.dll",
+  "description": "React to donations, cheers, subscriptions, follows, hosts, raids and super chats with shocker actions or flow triggers.",
+  "sdkVersion": "1.18.0",
+  "platforms": ["win-x64"]
+}

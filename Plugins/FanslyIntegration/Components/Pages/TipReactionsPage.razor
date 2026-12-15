@@ -1,0 +1,24 @@
+@page "/plugins/com-multishock-fanslyintegration/tip-reactions"
+
+<PageHeader Title="Tip reactions" Icon="coins"
+            Description="Set how strongly each tip size reacts, without building a flow. Changes save automatically.">
+    <Breadcrumb><BackLink /></Breadcrumb>
+    <Actions>
+        <Toggle Label="Enabled" Value="Config.Enabled" ValueChanged="@(v => Service.SetEnabled(v))" />
+    </Actions>
+</PageHeader>
+
+<div class="max-w-4xl space-y-4">
+    @if (!Config.Enabled)
+    {
+        <Alert Variant="neutral">Tip reactions are off. Tips still reach your flows through the Tip Received trigger.</Alert>
+    }
+
+    <TipBracketEditor Service="Service" Amount="@(b => b.Amount)" SetAmount="@((b, value) => b.Amount = value)" />
+</div>
+
+@code {
+    private static readonly string PluginId = FanslyIntegrationPlugin.PluginId;
+    private TipReactionsConfigService Service => PluginServiceLocator.GetRequiredService<TipReactionsConfigService>(PluginId);
+    private TipBracketsConfig Config => Service.Config;
+}

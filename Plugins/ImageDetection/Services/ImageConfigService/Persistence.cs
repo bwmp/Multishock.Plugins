@@ -1,87 +1,101 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using ImageDetection.Models;
+using MultiShock.Plugins.Shared;
 
 namespace ImageDetection.Services;
 
 public partial class ImageConfigService
 {
+    private readonly Dictionary<string, string> _moduleErrors = [];
+    private string? _scanError;
+
+    public string? ConfigError
+    {
+        get
+        {
+            lock (_lock)
+                return _configFile.Error ?? _scanError ?? _moduleErrors.Values.FirstOrDefault();
+        }
+    }
+
+    private static bool HasValidImages(DetectionModule module) =>
+        module != null && module.Images.Values.All(image => image != null);
+
     private void LoadConfig()
     {
         lock (_lock)
         {
+            _state = _configFile.Load(static () => new ConfigState(),
+                state => state.Modules.Values.All(HasValidImages));
+            if (_configFile.LoadFailed) return;
+
             try
             {
-                if (File.Exists(_configPath))
-                {
-                    var json = File.ReadAllText(_configPath);
-                    _state = JsonSerializer.Deserialize<ConfigState>(json, JsonOptions) ?? new ConfigState();
-                }
-                else
-                {
-                    _state = new ConfigState();
-                    SaveConfig();
-                }
-
+                Directory.CreateDirectory(_modulesPath);
                 ScanModulesFolder();
             }
-            catch
+            catch (Exception ex) when (PluginConfigFile.IsPersistenceError(ex))
             {
-                _state = new ConfigState();
+                _scanError = "Could not scan all image modules. Check the module folders and reload the plugin.";
             }
         }
     }
 
-    private void SaveConfig()
+    private void SaveConfig(params ReadOnlySpan<string> changedModules)
+    {
+        lock (_lock)
+        {
+            _configFile.Save(_state);
+            if (!_configFile.LoadFailed)
+            {
+                foreach (var moduleId in changedModules)
+                    SaveModule(moduleId, _state.Modules[moduleId]);
+            }
+        }
+
+        ConfigurationChanged?.Invoke();
+    }
+
+    private void SaveModule(string moduleId, DetectionModule module)
     {
         try
         {
-            var json = JsonSerializer.Serialize(_state, JsonOptions);
-            File.WriteAllText(_configPath, json);
+            var path = Path.Combine(GetModulePath(moduleId), "module.json");
+            var typeInfo = (JsonTypeInfo<DetectionModule>)JsonOptions.GetTypeInfo(typeof(DetectionModule));
+            // The main config is authoritative, so a broken portable copy would otherwise go unnoticed.
+            if (PluginConfigFile.Read(path, typeInfo) is { } existing && !HasValidImages(existing))
+                throw new JsonException();
 
-            SaveModuleJsonFiles();
-
-            ConfigurationChanged?.Invoke();
+            PluginConfigFile.Save(path, CreatePortableModule(moduleId, module), typeInfo);
+            _moduleErrors.Remove(moduleId);
         }
-        catch
+        catch (JsonException)
         {
-            // Failed to save configuration
+            _moduleErrors[moduleId] = $"Could not read {moduleId}/module.json. Repair or move the file, then retry the module edit.";
+        }
+        catch (Exception ex) when (PluginConfigFile.IsPersistenceError(ex))
+        {
+            _moduleErrors[moduleId] = $"Could not update {moduleId}/module.json. Check the file and folder permissions, then retry the module edit.";
         }
     }
 
-    /// <summary>
-    /// Writes a module.json inside each module folder with relative paths,
-    /// keeping each module directory self-contained for sharing.
-    /// </summary>
-    private void SaveModuleJsonFiles()
+    private DetectionModule CreatePortableModule(string moduleId, DetectionModule module)
     {
-        foreach (var (moduleId, module) in _state.Modules)
+        var portable = JsonSerializer.Deserialize<DetectionModule>(
+            JsonSerializer.Serialize(module, JsonOptions), JsonOptions)!;
+
+        foreach (var image in portable.Images.Values)
         {
-            try
-            {
-                var moduleDir = GetModulePath(moduleId);
-                if (!Directory.Exists(moduleDir)) continue;
-
-                var portable = JsonSerializer.Deserialize<DetectionModule>(
-                    JsonSerializer.Serialize(module, JsonOptions), JsonOptions)!;
-
-                foreach (var image in portable.Images.Values)
-                {
-                    if (!string.IsNullOrEmpty(image.FilePath))
-                        image.FilePath = MakeRelativePath(moduleId, image.FilePath);
-                    if (!string.IsNullOrEmpty(image.Meter.RegionPreviewPath))
-                        image.Meter.RegionPreviewPath = MakeRelativePath(moduleId, image.Meter.RegionPreviewPath);
-                    if (!string.IsNullOrEmpty(image.Ocr.RegionPreviewPath))
-                        image.Ocr.RegionPreviewPath = MakeRelativePath(moduleId, image.Ocr.RegionPreviewPath);
-                }
-
-                var moduleJson = JsonSerializer.Serialize(portable, JsonOptions);
-                File.WriteAllText(Path.Combine(moduleDir, "module.json"), moduleJson);
-            }
-            catch
-            {
-                // Non-critical: module.json write failure doesn't block the main config
-            }
+            if (!string.IsNullOrEmpty(image.FilePath))
+                image.FilePath = MakeRelativePath(moduleId, image.FilePath);
+            if (!string.IsNullOrEmpty(image.Meter.RegionPreviewPath))
+                image.Meter.RegionPreviewPath = MakeRelativePath(moduleId, image.Meter.RegionPreviewPath);
+            if (!string.IsNullOrEmpty(image.Ocr.RegionPreviewPath))
+                image.Ocr.RegionPreviewPath = MakeRelativePath(moduleId, image.Ocr.RegionPreviewPath);
         }
+
+        return portable;
     }
 
     private void ScanModulesFolder()

@@ -4,11 +4,16 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using MultiShock.PluginSdk;
+using MultiShock.Plugins.Shared;
 
 namespace TwitchIntegration.Services;
 
-public class RedeemConfigService : IDisposable
+public partial class RedeemConfigService : IDisposable
 {
+    [JsonSerializable(typeof(RewardListResponse))]
+    [JsonSerializable(typeof(RewardOperationResponse))]
+    private partial class RewardsJson : JsonSerializerContext;
+
     private const string ConfigFileName = "redeem-config.json";
 
     private readonly IPluginHost _pluginHost;
@@ -16,7 +21,7 @@ public class RedeemConfigService : IDisposable
     private readonly TwitchEventSubService _eventSubService;
     private readonly TwitchAuthService _authService;
     private readonly HttpClient _httpClient = new();
-    private readonly string _configPath;
+    private readonly PluginConfigFile<RedeemConfigRoot> _configFile;
     private readonly object _roundRobinLock = new();
     private readonly Dictionary<string, int> _roundRobinIndices = new();
 
@@ -24,7 +29,11 @@ public class RedeemConfigService : IDisposable
     private bool _isFetching;
     private RedeemConfigRoot _config = new();
 
+    public string? ConfigError => _configFile.Error;
+
     public event Action? ConfigChanged;
+
+    public event Action<AutoMessageActivation>? AutoMessageActivated;
 
     public RedeemConfigRoot Config => _config;
 
@@ -42,7 +51,7 @@ public class RedeemConfigService : IDisposable
         _authService = authService;
 
         var dataPath = _pluginHost.GetPluginDataPath(TwitchIntegrationPlugin.PluginId);
-        _configPath = Path.Combine(dataPath, ConfigFileName);
+        _configFile = new(Path.Combine(dataPath, ConfigFileName), TwitchConfigJson.Default.RedeemConfigRoot, TwitchIntegrationPlugin.Logger);
 
         LoadConfig();
 
@@ -153,7 +162,7 @@ public class RedeemConfigService : IDisposable
             return new RedeemFetchResult(false, "Already fetching rewards", 0, 0);
         }
 
-        var token = _authService.StoredToken;
+        var token = await _authService.GetAccessTokenAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(token))
         {
             return new RedeemFetchResult(false, "No OAuth token. Connect Twitch first.", 0, 0);
@@ -177,7 +186,7 @@ public class RedeemConfigService : IDisposable
                 userName = validation.UserName;
             }
 
-            var baseUrl = _authService.UseLocalCli ? TwitchConstants.HelixApiBaseUrlLocal : TwitchConstants.HelixApiBaseUrl;
+            var baseUrl = _authService.HelixApiBaseUrl;
             var cursor = (string?)null;
             var allRewards = new List<TwitchReward>();
 
@@ -202,7 +211,7 @@ public class RedeemConfigService : IDisposable
                 }
 
                 var payload = await response.Content.ReadAsStringAsync(cancellationToken);
-                var page = JsonSerializer.Deserialize<RewardListResponse>(payload);
+                var page = JsonSerializer.Deserialize(payload, RewardsJson.Default.RewardListResponse);
                 if (page?.Data == null || page.Data.Count == 0)
                 {
                     break;
@@ -292,7 +301,7 @@ public class RedeemConfigService : IDisposable
             if (response.IsSuccessStatusCode)
             {
                 var payload = await response.Content.ReadAsStringAsync(cancellationToken);
-                var page = JsonSerializer.Deserialize<RewardListResponse>(payload);
+                var page = JsonSerializer.Deserialize(payload, RewardsJson.Default.RewardListResponse);
                 if (page?.Data != null)
                 {
                     foreach (var reward in page.Data)
@@ -312,7 +321,7 @@ public class RedeemConfigService : IDisposable
 
     public async Task<RewardOperationResult> CreateRewardAsync(string title, int cost, string? prompt = null, string? backgroundColor = null, CancellationToken cancellationToken = default)
     {
-        var token = _authService.StoredToken;
+        var token = await _authService.GetAccessTokenAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(token))
         {
             return new RewardOperationResult(false, "No OAuth token available", null);
@@ -326,16 +335,16 @@ public class RedeemConfigService : IDisposable
 
         try
         {
-            var baseUrl = _authService.UseLocalCli ? TwitchConstants.HelixApiBaseUrlLocal : TwitchConstants.HelixApiBaseUrl;
+            var baseUrl = _authService.HelixApiBaseUrl;
             var url = $"{baseUrl}/channel_points/custom_rewards?broadcaster_id={userId}";
 
-            var requestBody = new
+            var requestBody = new Dictionary<string, object?>
             {
-                title,
-                cost,
-                prompt = prompt ?? "",
-                is_enabled = true,
-                background_color = backgroundColor
+                ["title"] = title,
+                ["cost"] = cost,
+                ["prompt"] = prompt ?? "",
+                ["is_enabled"] = true,
+                ["background_color"] = backgroundColor
             };
 
             var json = JsonSerializer.Serialize(requestBody);
@@ -353,7 +362,7 @@ public class RedeemConfigService : IDisposable
                 return new RewardOperationResult(false, $"Failed to create reward: {response.StatusCode} - {responseContent}", null);
             }
 
-            var result = JsonSerializer.Deserialize<RewardOperationResponse>(responseContent);
+            var result = JsonSerializer.Deserialize(responseContent, RewardsJson.Default.RewardOperationResponse);
             if (result?.Data == null || result.Data.Count == 0)
             {
                 return new RewardOperationResult(false, "No reward data returned", null);
@@ -388,7 +397,7 @@ public class RedeemConfigService : IDisposable
 
     public async Task<RewardOperationResult> UpdateRewardAsync(string rewardId, string? title = null, int? cost = null, string? prompt = null, string? backgroundColor = null, bool? isEnabled = null, bool? isPaused = null, CancellationToken cancellationToken = default)
     {
-        var token = _authService.StoredToken;
+        var token = await _authService.GetAccessTokenAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(token))
         {
             return new RewardOperationResult(false, "No OAuth token available", null);
@@ -408,7 +417,7 @@ public class RedeemConfigService : IDisposable
 
         try
         {
-            var baseUrl = _authService.UseLocalCli ? TwitchConstants.HelixApiBaseUrlLocal : TwitchConstants.HelixApiBaseUrl;
+            var baseUrl = _authService.HelixApiBaseUrl;
             var url = $"{baseUrl}/channel_points/custom_rewards?broadcaster_id={userId}&id={rewardId}";
 
             var requestBody = new Dictionary<string, object?>();
@@ -434,7 +443,7 @@ public class RedeemConfigService : IDisposable
                 return new RewardOperationResult(false, $"Failed to update reward: {response.StatusCode} - {responseContent}", null);
             }
 
-            var result = JsonSerializer.Deserialize<RewardOperationResponse>(responseContent);
+            var result = JsonSerializer.Deserialize(responseContent, RewardsJson.Default.RewardOperationResponse);
             if (result?.Data != null && result.Data.Count > 0)
             {
                 var updatedReward = result.Data[0];
@@ -454,7 +463,7 @@ public class RedeemConfigService : IDisposable
 
     public async Task<RewardOperationResult> DeleteRewardAsync(string rewardId, CancellationToken cancellationToken = default)
     {
-        var token = _authService.StoredToken;
+        var token = await _authService.GetAccessTokenAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(token))
         {
             return new RewardOperationResult(false, "No OAuth token available", null);
@@ -474,7 +483,7 @@ public class RedeemConfigService : IDisposable
 
         try
         {
-            var baseUrl = _authService.UseLocalCli ? TwitchConstants.HelixApiBaseUrlLocal : TwitchConstants.HelixApiBaseUrl;
+            var baseUrl = _authService.HelixApiBaseUrl;
             var url = $"{baseUrl}/channel_points/custom_rewards?broadcaster_id={userId}&id={rewardId}";
 
             using var request = new HttpRequestMessage(HttpMethod.Delete, url);
@@ -517,10 +526,14 @@ public class RedeemConfigService : IDisposable
         var intensity = Math.Clamp(redeemConfig.Intensity, 1, 100);
         var duration = Math.Clamp(redeemConfig.Duration, 0.1, 15.0);
 
-        _ = ExecuteActionAsync(redeemConfig, intensity, duration);
+        _eventSubService.RunSessionTask(token => ExecuteActionAsync(redeemConfig, intensity, duration, token));
+
+        AutoMessageActivated?.Invoke(AutoMessageActivation.Create(
+            AutoMessageTrigger.Redeem, redemption.UserName, intensity, duration,
+            ("redeem", string.IsNullOrEmpty(redemption.Reward?.Title) ? redeemConfig.RewardTitle : redemption.Reward.Title)));
     }
 
-    private async Task ExecuteActionAsync(RedeemConfig redeemConfig, int intensity, double duration)
+    private async Task ExecuteActionAsync(RedeemConfig redeemConfig, int intensity, double duration, CancellationToken cancellationToken)
     {
         var commandType = redeemConfig.CommandType switch
         {
@@ -554,7 +567,7 @@ public class RedeemConfigService : IDisposable
                 shockerIds: shockerIdInts
             );
 
-            await Task.Delay(1000);
+            await Task.Delay(1000, cancellationToken);
         }
 
         _deviceActions.PerformAction(
@@ -610,38 +623,13 @@ public class RedeemConfigService : IDisposable
 
     private void LoadConfig()
     {
-        try
-        {
-            if (File.Exists(_configPath))
-            {
-                var json = File.ReadAllText(_configPath);
-                _config = JsonSerializer.Deserialize<RedeemConfigRoot>(json) ?? CreateDefaultConfig();
-            }
-            else
-            {
-                _config = CreateDefaultConfig();
-                SaveConfig();
-            }
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to load redeem config");
-            _config = CreateDefaultConfig();
-        }
+        _config = _configFile.Load(CreateDefaultConfig, config => config.Redeems.All(redeem => redeem != null));
     }
 
     private void SaveConfig()
     {
-        try
-        {
-            var json = JsonSerializer.Serialize(_config, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(_configPath, json);
-            ConfigChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            TwitchIntegrationPlugin.Logger?.LogError(ex, "Failed to save redeem config");
-        }
+        _configFile.Save(_config);
+        ConfigChanged?.Invoke();
     }
 
     private static RedeemConfigRoot CreateDefaultConfig()

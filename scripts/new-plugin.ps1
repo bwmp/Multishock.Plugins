@@ -1,316 +1,110 @@
 <#
 .SYNOPSIS
-    Creates a new MultiShock plugin from templates.
-
-.DESCRIPTION
-    Interactive wizard that creates a fully-scaffolded plugin with:
-    - Project file (.csproj)
-    - Main plugin class (Plugin.cs)
-    - Home page (HomePage.razor)
-    - Example flow node (ExampleNode.cs)
-    - README and CHANGELOG
-    - Release-please integration
-
-    Templates are stored in scripts/templates/ for easy maintenance.
-
+    Creates a plugin project, page and working flow node in the plugin solution.
 .EXAMPLE
-    .\new-plugin.ps1
-    # Runs the interactive wizard
-
-.EXAMPLE
-    .\new-plugin.ps1 -Name "My Plugin" -Id "com.example.myplugin" -Description "Does cool things"
-    # Creates plugin with specified parameters (no prompts)
+    .\scripts\new-plugin.ps1 -Name "My Plugin" -Id "com.example.myplugin" -Description "Process text"
+.PARAMETER RegisterRelease
+    Also add the project to the release allowlist and version manifest.
 #>
 param(
     [string]$Name,
     [string]$Id,
-    [string]$Description
+    [string]$Description,
+    [switch]$RegisterRelease
 )
 
 $ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$templates = Join-Path $PSScriptRoot "templates"
+$props = [xml](Get-Content (Join-Path $root "Directory.Build.props") -Raw)
+$sdkVersion = $props.SelectSingleNode('/Project/PropertyGroup/PluginSdkVersion').InnerText
+if (-not $sdkVersion) { throw "PluginSdkVersion is missing from Directory.Build.props." }
 
-# Colors
-function Write-Header { param($text) Write-Host "`n$text" -ForegroundColor Cyan }
-function Write-Success { param($text) Write-Host $text -ForegroundColor Green }
-function Write-Info { param($text) Write-Host $text -ForegroundColor Yellow }
-function Write-Err { param($text) Write-Host $text -ForegroundColor Red }
-
-# Resolve paths
-$ScriptsDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PluginsRepoRoot = Split-Path -Parent $ScriptsDir
-$RepoRoot = Join-Path $PluginsRepoRoot "Plugins"
-$TemplatesDir = Join-Path $ScriptsDir "templates"
-
-# Verify templates exist
-if (-not (Test-Path $TemplatesDir)) {
-    Write-Err "Templates directory not found: $TemplatesDir"
-    exit 1
+if (-not $Name) { $Name = Read-Host "Plugin display name" }
+$Name = $Name.Trim()
+if ($Name -cnotmatch '^[A-Za-z][A-Za-z0-9 _-]*$') {
+    throw "Start the name with a letter and use only letters, digits, spaces, underscores or hyphens."
 }
-
-Write-Header "=== MultiShock Plugin Creator ==="
-Write-Host "Templates: $TemplatesDir"
-Write-Host ""
-
-# ───────────────────────────────────────────────────────────────
-# GATHER INPUT
-# ───────────────────────────────────────────────────────────────
-
-if (-not $Name) {
-    $Name = Read-Host "Plugin display name (e.g. 'Twitch Integration')"
-}
-if ([string]::IsNullOrWhiteSpace($Name)) {
-    Write-Err "Name is required."
-    exit 1
-}
+$folder = $Name -creplace '[^a-zA-Z0-9]', ''
+$folder = $folder.Substring(0, 1).ToUpperInvariant() + $folder.Substring(1)
+if ($folder -match '^(CON|AUX|PRN|NUL|COM[1-9]|LPT[1-9])$') { throw "Reserved folder name: $folder" }
+$route = $folder.ToLowerInvariant()
+$relative = "Plugins/$folder"
+$pluginPath = Join-Path $root $relative
+if (Test-Path -LiteralPath $pluginPath) { throw "Plugin folder already exists: $pluginPath" }
 
 if (-not $Id) {
-    $defaultId = "com.multishock." + ($Name -replace '[^a-zA-Z0-9]', '').ToLower()
+    $defaultId = "com.multishock.$route"
     $Id = Read-Host "Plugin ID [$defaultId]"
     if ([string]::IsNullOrWhiteSpace($Id)) { $Id = $defaultId }
 }
+if ($Id -cnotmatch '^[a-z0-9]+([.-][a-z0-9]+)+$') {
+    throw "Use a lowercase plugin ID such as com.example.myplugin."
+}
+$normalizedId = $Id.Replace('.', '-')
+foreach ($existing in Get-ChildItem -Path (Join-Path $root 'Plugins/*/plugin.json')) {
+    $metadata = Get-Content -LiteralPath $existing.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($metadata.id.Replace('.', '-') -eq $normalizedId) { throw "Plugin ID or route already in use: $Id" }
+}
 
-if (-not $Description) {
-    $Description = Read-Host "Short description"
-    if ([string]::IsNullOrWhiteSpace($Description)) {
-        $Description = "$Name plugin for MultiShock"
+if (-not $Description) { $Description = Read-Host "Short description" }
+if ([string]::IsNullOrWhiteSpace($Description)) { $Description = "$Name plugin for MultiShock" }
+$replacements = @{
+    PLUGIN_FOLDER = $folder
+    PLUGIN_ID = $Id
+    NORMALIZED_ID = $normalizedId
+    DISPLAY_NAME = $Name
+    DESCRIPTION = $Description
+    DESCRIPTION_LITERAL = ConvertTo-Json -InputObject $Description -Compress
+    ROUTE_NAME = $route
+    SDK_VERSION = $sdkVersion
+    DATE = Get-Date -Format "yyyy-MM-dd"
+}
+$files = @{
+    'Plugin.csproj' = "$folder.csproj"
+    'plugin.json' = 'plugin.json'
+    'Plugin.cs' = 'Plugin.cs'
+    '_Imports.razor' = '_Imports.razor'
+    'HomePage.razor' = 'HomePage.razor'
+    'ExampleNode.cs' = 'Nodes/ExampleNode.cs'
+    'CHANGELOG.md' = 'CHANGELOG.md'
+    'README.md' = 'README.md'
+}
+$utf8 = [System.Text.UTF8Encoding]::new($false)
+New-Item -ItemType Directory -Path (Join-Path $pluginPath 'Nodes') -Force | Out-Null
+foreach ($file in $files.GetEnumerator()) {
+    $template = Get-Content -LiteralPath (Join-Path $templates "$($file.Key).template") -Raw -Encoding UTF8
+    $content = [regex]::Replace($template, '\{\{([A-Z_]+)\}\}', {
+        param($match)
+        $key = $match.Groups[1].Value
+        if (-not $replacements.ContainsKey($key)) { throw "Unknown template variable: $key" }
+        return $replacements[$key]
+    })
+    [System.IO.File]::WriteAllText((Join-Path $pluginPath $file.Value), $content, $utf8)
+}
+
+$solution = Join-Path $root "MultiShock.Plugins.slnx"
+$project = Join-Path $pluginPath "$folder.csproj"
+dotnet sln $solution add $project --solution-folder Plugins
+if ($LASTEXITCODE -ne 0) { throw "Could not add $project to the solution." }
+
+if ($RegisterRelease) {
+    $configPath = Join-Path $root "release-please-config.json"
+    $versionsPath = Join-Path $root ".release-please-manifest.json"
+    $config = Get-Content $configPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $versions = Get-Content $versionsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $package = [ordered]@{
+        'release-type' = 'simple'
+        component = $folder
+        'changelog-path' = 'CHANGELOG.md'
+        'extra-files' = @("$folder.csproj", @{ type = 'json'; path = 'plugin.json'; jsonpath = '$.version' })
     }
+    $config.packages | Add-Member -NotePropertyName $relative -NotePropertyValue $package
+    $metadata = Get-Content (Join-Path $pluginPath "plugin.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    $versions | Add-Member -NotePropertyName $relative -NotePropertyValue $metadata.version
+    [System.IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 10), $utf8)
+    [System.IO.File]::WriteAllText($versionsPath, ($versions | ConvertTo-Json -Depth 10), $utf8)
 }
 
-# Derived values
-$SafeName = ($Name -replace '[^a-zA-Z0-9]', '')
-$PluginFolder = "${SafeName}"
-$RouteName = $SafeName.ToLower()
-$NormalizedId = $Id -replace '\.', '-'
-$Date = Get-Date -Format "yyyy-MM-dd"
-$PluginPath = Join-Path $RepoRoot $PluginFolder
-
-# ───────────────────────────────────────────────────────────────
-# CHECK FOR EXISTING PLUGIN
-# ───────────────────────────────────────────────────────────────
-
-if (Test-Path $PluginPath) {
-    Write-Err "Plugin folder already exists: $PluginPath"
-    exit 1
-}
-
-# ───────────────────────────────────────────────────────────────
-# TEMPLATE PROCESSING
-# ───────────────────────────────────────────────────────────────
-
-function Expand-Template {
-    param(
-        [string]$TemplateFile,
-        [string]$OutputFile
-    )
-    
-    if (-not (Test-Path $TemplateFile)) {
-        Write-Err "Template not found: $TemplateFile"
-        return $false
-    }
-    
-    $content = Get-Content $TemplateFile -Raw -Encoding UTF8
-    
-    # Replace all placeholders
-    $content = $content -replace '\{\{PLUGIN_FOLDER\}\}', $PluginFolder
-    $content = $content -replace '\{\{PLUGIN_ID\}\}', $Id
-    $content = $content -replace '\{\{NORMALIZED_ID\}\}', $NormalizedId
-    $content = $content -replace '\{\{DISPLAY_NAME\}\}', $Name
-    $content = $content -replace '\{\{DESCRIPTION\}\}', $Description
-    $content = $content -replace '\{\{SAFE_NAME\}\}', $SafeName
-    $content = $content -replace '\{\{ROUTE_NAME\}\}', $RouteName
-    $content = $content -replace '\{\{DATE\}\}', $Date
-    
-    # Ensure directory exists
-    $dir = Split-Path -Parent $OutputFile
-    if ($dir -and -not (Test-Path $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    }
-    
-    # Write without BOM
-    [System.IO.File]::WriteAllText($OutputFile, $content, [System.Text.UTF8Encoding]::new($false))
-    return $true
-}
-
-# ───────────────────────────────────────────────────────────────
-# CREATE PLUGIN STRUCTURE
-# ───────────────────────────────────────────────────────────────
-
-Write-Header "Creating plugin: $PluginFolder"
-
-# Create directories
-$directories = @(
-    $PluginPath,
-    (Join-Path $PluginPath "Nodes"),
-    (Join-Path $PluginPath "Services"),
-    (Join-Path $PluginPath "Components\Config"),
-    (Join-Path $PluginPath "Generated")
-)
-foreach ($dir in $directories) {
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    Write-Info "  Created: $dir"
-}
-
-# Template mapping: template file -> output file
-$templateMappings = @{
-    "Plugin.csproj.template" = "$PluginFolder.csproj"
-    "plugin.json.template" = "plugin.json"
-    "Plugin.cs.template" = "Plugin.cs"
-    "_Imports.razor.template" = "_Imports.razor"
-    "HomePage.razor.template" = "HomePage.razor"
-    "CHANGELOG.md.template" = "CHANGELOG.md"
-    "README.md.template" = "README.md"
-}
-
-# Process main templates
-foreach ($mapping in $templateMappings.GetEnumerator()) {
-    $templatePath = Join-Path $TemplatesDir $mapping.Key
-    $outputPath = Join-Path $PluginPath $mapping.Value
-    
-    if (Expand-Template -TemplateFile $templatePath -OutputFile $outputPath) {
-        Write-Success "  Created: $($mapping.Value)"
-    } else {
-        Write-Err "  Failed: $($mapping.Value)"
-    }
-}
-
-# Process Nodes templates
-$nodesTemplates = @{
-    "EventNodeBase.cs.template" = "Nodes\$($SafeName)EventNodeBase.cs"
-    "ExampleNode.cs.template" = "Nodes\ExampleTriggerNode.cs"
-}
-foreach ($mapping in $nodesTemplates.GetEnumerator()) {
-    $templatePath = Join-Path $TemplatesDir $mapping.Key
-    $outputPath = Join-Path $PluginPath $mapping.Value
-    if (Expand-Template -TemplateFile $templatePath -OutputFile $outputPath) {
-        Write-Success "  Created: $($mapping.Value)"
-    } else {
-        Write-Err "  Failed: $($mapping.Value)"
-    }
-}
-
-# Process Services templates
-$servicesTemplatePath = Join-Path $TemplatesDir "TriggerManager.cs.template"
-$servicesOutputPath = Join-Path $PluginPath "Services\$($SafeName)TriggerManager.cs"
-if (Expand-Template -TemplateFile $servicesTemplatePath -OutputFile $servicesOutputPath) {
-    Write-Success "  Created: Services\$($SafeName)TriggerManager.cs"
-} else {
-    Write-Err "  Failed: Services\$($SafeName)TriggerManager.cs"
-}
-
-# Process Components templates
-$configTemplatePath = Join-Path $TemplatesDir "PluginConfigComponent.razor.template"
-$configOutputPath = Join-Path $PluginPath "Components\Config\PluginConfigComponent.razor"
-if (Expand-Template -TemplateFile $configTemplatePath -OutputFile $configOutputPath) {
-    Write-Success "  Created: Components\Config\PluginConfigComponent.razor"
-} else {
-    Write-Err "  Failed: Components\Config\PluginConfigComponent.razor"
-}
-
-# Create placeholder in Generated folder
-$placeholderPath = Join-Path $PluginPath "Generated\.gitkeep"
-"# Auto-generated files go here" | Set-Content $placeholderPath -Encoding UTF8
-
-# ───────────────────────────────────────────────────────────────
-# UPDATE RELEASE-PLEASE CONFIG
-# ───────────────────────────────────────────────────────────────
-
-Write-Header "Updating release-please configuration..."
-
-$releasePleaseConfigPath = Join-Path $PluginsRepoRoot "release-please-config.json"
-$manifestPath = Join-Path $PluginsRepoRoot ".release-please-manifest.json"
-
-# Update release-please-config.json
-if (Test-Path $releasePleaseConfigPath) {
-    try {
-        $config = Get-Content $releasePleaseConfigPath -Raw | ConvertFrom-Json
-        
-        # Add new package
-        $newPackage = [PSCustomObject]@{
-            "release-type" = "simple"
-            "component" = "$PluginFolder"
-            "changelog-path" = "CHANGELOG.md"
-            "extra-files" = @(
-                "$PluginFolder.csproj"
-                [PSCustomObject]@{
-                    "type" = "json"
-                    "path" = "plugin.json"
-                    "jsonpath" = '$.version'
-                }
-            )
-        }
-        
-        # Add to packages
-        if (-not $config.packages) {
-            $config | Add-Member -NotePropertyName "packages" -NotePropertyValue ([PSCustomObject]@{}) -Force
-        }
-        $pluginPackagePath = "Plugins/$PluginFolder"
-        $config.packages | Add-Member -NotePropertyName $pluginPackagePath -NotePropertyValue $newPackage -Force
-        
-        $jsonContent = $config | ConvertTo-Json -Depth 10
-        [System.IO.File]::WriteAllText($releasePleaseConfigPath, $jsonContent, [System.Text.UTF8Encoding]::new($false))
-        Write-Success "  Updated: release-please-config.json"
-    }
-    catch {
-        Write-Err "  Failed to update release-please-config.json: $_"
-    }
-}
-else {
-    Write-Info "  Skipped: release-please-config.json (not found)"
-}
-
-# Update .release-please-manifest.json
-if (Test-Path $manifestPath) {
-    try {
-        $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-        $pluginPackagePath = "Plugins/$PluginFolder"
-        $manifest | Add-Member -NotePropertyName $pluginPackagePath -NotePropertyValue "1.0.0" -Force
-        $jsonContent = $manifest | ConvertTo-Json -Depth 10
-        [System.IO.File]::WriteAllText($manifestPath, $jsonContent, [System.Text.UTF8Encoding]::new($false))
-        Write-Success "  Updated: .release-please-manifest.json"
-    }
-    catch {
-        Write-Err "  Failed to update .release-please-manifest.json: $_"
-    }
-}
-else {
-    Write-Info "  Skipped: .release-please-manifest.json (not found)"
-}
-
-# ───────────────────────────────────────────────────────────────
-# SUMMARY
-# ───────────────────────────────────────────────────────────────
-
-Write-Header "=== Plugin Created Successfully ==="
-Write-Host ""
-Write-Host "  Name:        " -NoNewline; Write-Success $Name
-Write-Host "  ID:          " -NoNewline; Write-Success $Id
-Write-Host "  Folder:      " -NoNewline; Write-Success $PluginFolder
-Write-Host "  Route:       " -NoNewline; Write-Success "/plugins/$NormalizedId/$RouteName"
-Write-Host "  Description: " -NoNewline; Write-Success $Description
-Write-Host ""
-
-Write-Header "Structure:"
-Write-Host @"
-  $PluginFolder/
-  ├── $PluginFolder.csproj   # Project file
-  ├── plugin.json            # Manifest versioned by release-please
-  ├── Plugin.cs              # Main plugin class
-  ├── _Imports.razor         # Razor imports
-  ├── HomePage.razor         # Main page
-  ├── CHANGELOG.md           # Version history
-  ├── README.md              # Documentation
-  ├── Nodes/
-  │   └── ExampleNode.cs     # Example flow node
-  └── Generated/             # Build-time generated
-"@
-
-Write-Header "Next steps:"
-Write-Host "  1. cd $PluginFolder"
-Write-Host "  2. dotnet build"
-Write-Host "  3. Customize Plugin.cs, HomePage.razor, and ExampleNode.cs"
-Write-Host ""
-
-Write-Header "Build commands:"
-Write-Host "  .\scripts\build-plugins.ps1 -Plugin $PluginFolder"
-Write-Host "  .\scripts\release-plugins.ps1 -Plugin $PluginFolder"
-Write-Host ""
+Write-Host "Created $Name with SDK $sdkVersion at /plugins/$normalizedId/$route"
+Write-Host "Build without installing with dotnet build $relative/$folder.csproj -p:SkipPluginPackaging=true"

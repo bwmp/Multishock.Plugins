@@ -80,7 +80,7 @@ public partial class ImageConfigService
             };
 
             module.SetImage(image);
-            SaveConfig();
+            SaveConfig(moduleId);
 
             return image;
         }
@@ -99,7 +99,7 @@ public partial class ImageConfigService
             }
 
             module.SetImage(image);
-            SaveConfig();
+            SaveConfig(moduleId);
         }
     }
 
@@ -117,7 +117,7 @@ public partial class ImageConfigService
 
             image.ModifiedAt = DateTime.UtcNow;
             module.SetImage(image);
-            SaveConfig();
+            SaveConfig(moduleId);
         }
     }
 
@@ -142,7 +142,7 @@ public partial class ImageConfigService
             }
 
             module.RemoveImage(imageId);
-            SaveConfig();
+            SaveConfig(moduleId);
         }
     }
 
@@ -159,21 +159,21 @@ public partial class ImageConfigService
 
         lock (_lock)
         {
-            var changed = false;
+            HashSet<string> changed = [];
 
-            foreach (var module in _state.Modules.Values)
+            foreach (var (moduleId, module) in _state.Modules)
             {
                 foreach (var image in module.Images.Values)
                 {
                     if (image.Region.CustomRegion != null && image.Region.ReferenceResolution == null)
                     {
                         image.Region.ReferenceResolution = new Resolution(reference.Width, reference.Height);
-                        changed = true;
+                        changed.Add(moduleId);
                     }
                 }
             }
 
-            if (changed) SaveConfig();
+            if (changed.Count != 0) SaveConfig([.. changed]);
         }
     }
 
@@ -187,11 +187,11 @@ public partial class ImageConfigService
             if (_state.Modules.TryGetValue(moduleId, out var module))
             {
                 var image = module.GetImage(imageId);
-                if (image != null)
+                if (image != null && (image.Enabled != enabled || ConfigError != null))
                 {
                     image.Enabled = enabled;
                     image.ModifiedAt = DateTime.UtcNow;
-                    SaveConfig();
+                    SaveConfig(moduleId);
                 }
             }
         }

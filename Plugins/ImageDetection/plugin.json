@@ -1,12 +1,11 @@
 {
   "manifestVersion": 2,
+  "hotReload": false,
   "id": "com.multishock.imagedetection",
-  "name": "Image Detection",
+  "name": "Image detection",
   "version": "1.4.0",
   "entryPoint": "ImageDetection.dll",
-  "description": "Detects images on screen and triggers actions when found.",
-  "sdkVersion": "1.13.0",
-  "platforms": [
-    "win-x64"
-  ]
+  "description": "Watch your screen for images, health bars and text, and send shocks, vibrations or beeps when they appear.",
+  "sdkVersion": "1.18.0",
+  "platforms": ["win-x64"]
 }

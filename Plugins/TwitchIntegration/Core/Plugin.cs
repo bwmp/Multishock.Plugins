@@ -8,7 +8,7 @@ using TwitchIntegration.Services;
 
 namespace TwitchIntegration;
 
-public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider
+public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider, IAsyncDisposable
 {
     // ========== PLUGIN METADATA ==========
 
@@ -16,11 +16,11 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
 
     public string Id => PluginId;
 
-    public string Name => "Twitch Integration";
+    public string Name => "Twitch";
 
     public string Version => BuildStamp.Version;
 
-    public string Description => "Twitch EventSub integration for channel events like cheers, subs, follows, raids, and more";
+    public string Description => "Run shocker reactions and flow triggers from Twitch cheers, subscriptions, follows, hype trains and channel points.";
 
     private TwitchEventSubService? _eventSubService;
     private static ILogger? _logger;
@@ -28,11 +28,19 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
     // Expose logger to services and nodes
     internal static ILogger? Logger => _logger;
 
+    // Stop incoming events before the provider disposes the individual event handlers.
+    public async ValueTask DisposeAsync()
+    {
+        if (_eventSubService != null)
+            await _eventSubService.DisconnectAsync().ConfigureAwait(false);
+    }
+
     // ========== DEPENDENCY INJECTION ==========
 
     public void ConfigureServices(IServiceCollection services)
     {
         services.AddSingleton<TwitchEventSubService>();
+        services.AddSingleton<TwitchPerformanceProfiler>();
         services.AddSingleton<TwitchTriggerManager>();
         services.AddSingleton<TwitchAuthService>();
         services.AddSingleton<CheerConfigService>();
@@ -42,6 +50,7 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
         services.AddSingleton<HypeTrainConfigService>();
         services.AddSingleton<LegacyTwitchImportService>();
         services.AddSingleton<EventLogService>();
+        services.AddSingleton<AutoMessageService>();
     }
 
     public void Initialize(IServiceProvider sp)
@@ -73,14 +82,17 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
         // Initialize the hype train config service (subscribes to hype train events in constructor)
         _ = sp.GetService(typeof(HypeTrainConfigService)) as HypeTrainConfigService;
 
-        // Attempt auto-connect if a stored token exists and auto-connect is enabled
+        // Initialize the auto message service (listens to the config services above)
+        _ = sp.GetService(typeof(AutoMessageService)) as AutoMessageService;
+
+        // Attempt auto-connect if enabled and either a stored token exists or the local CLI (which needs no login) is used
         var authService = sp.GetService(typeof(TwitchAuthService)) as TwitchAuthService;
         if (_eventSubService != null && authService != null &&
             authService.AutoConnect &&
-            !string.IsNullOrEmpty(authService.StoredToken) &&
+            (authService.UseLocalCli || !string.IsNullOrEmpty(authService.StoredToken)) &&
             !_eventSubService.IsConnected)
         {
-            _ = _eventSubService.ConnectAsync(authService.StoredToken!);
+            _ = _eventSubService.ConnectAsync();
         }
     }
 
@@ -129,45 +141,52 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
     [
         new NavigationItem
         {
-            Text = "Twitch Integration",
+            Text = "Twitch",
             Href = "/twitchintegration",
-            Icon = "plug",
+            Icon = "tv-minimal-play",
             Order = 50
         },
         new NavigationItem
         {
-            Text = "Bits/Cheers",
+            Text = "Cheers",
             Href = "/cheer-config",
             Icon = "coins",
             Order = 51
         },
         new NavigationItem
         {
-            Text = "Subs / Gifted Subs",
+            Text = "Subscriptions",
             Href = "/sub-config",
-            Icon = "user-plus",
+            Icon = "users",
             Order = 52
         },
         new NavigationItem
         {
             Text = "Follows",
             Href = "/follow-config",
-            Icon = "heart",
+            Icon = "user-plus",
             Order = 53
         },
         new NavigationItem
         {
-            Text = "Hype Trains",
+            Text = "Hype trains",
             Href = "/hype-train-config",
-            Icon = "zap",
+            Icon = "train-front",
             Order = 54
         },
         new NavigationItem
         {
-            Text = "Channel Points",
+            Text = "Channel points",
             Href = "/redeem-config",
-            Icon = "gift",
+            Icon = "ticket",
             Order = 55
+        },
+        new NavigationItem
+        {
+            Text = "Chat messages",
+            Href = "/chat-messages",
+            Icon = "messages-square",
+            Order = 56
         }
     ];
 
@@ -175,7 +194,7 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
     [
         new GuidedSetupDefinition(
             Id: "cheers-and-subs",
-            Title: "Twitch Cheers + Subs Setup",
+            Title: "Set up Twitch cheers and subs",
             Description: "Connect Twitch, map cheers to brackets, and configure how subscription events trigger actions.",
             StartRoute: "/twitchintegration",
             Order: 0,
@@ -190,26 +209,26 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
                 new GuidedSetupStep(
                     Id: "twitch-home-login-button",
                     Title: "Use the Twitch login button for the easiest setup",
-                    Description: "This button handles the normal authorization flow and requests the scopes the plugin needs. If you already have a valid token, the same area can reconnect with it instead. Manual token entry is still available lower in the connection card, but the guided login path is usually the least painful option.",
+                    Description: "This button handles the normal authorization flow and requests the scopes the plugin needs. If you already have a valid token, the same area can reconnect with it instead. Manual token entry is still available under Advanced, but the guided login path is usually the least painful option.",
                     TargetSelector: "[data-guided-setup='twitch-home-login-button']",
                     NextMode: GuidedSetupNextMode.Manual),
                 new GuidedSetupStep(
                     Id: "twitch-home-auto-connect",
                     Title: "Decide how reconnects should work",
-                    Description: "Auto-connect makes the plugin reconnect on app startup so you do not have to babysit it every time MultiShock launches. The local CLI toggle is mostly for testing and troubleshooting, so most users can leave that off unless they know they need it.",
+                    Description: "Connect on startup makes the plugin reconnect when MultiShock starts so you do not have to babysit it every time MultiShock launches. The local Twitch CLI option under Advanced is only for testing, so most users can leave that off unless they know they need it.",
                     TargetSelector: "[data-guided-setup='twitch-home-auto-connect']",
                     NextMode: GuidedSetupNextMode.Manual),
                 new GuidedSetupStep(
                     Id: "twitch-home-open-cheers",
                     Title: "Next, open the cheers configuration",
-                    Description: "Use this quick link to jump straight into Bits/Cheers setup. That page lets you define keyword-based sections and bit brackets so different cheers can trigger different actions and intensities.",
+                    Description: "Use this quick link to jump straight into cheers setup. That page lets you define keyword-based sections and bit brackets so different cheers can trigger different actions and intensities.",
                     TargetSelector: "[data-guided-setup='twitch-home-open-cheers']",
                     NextMode: GuidedSetupNextMode.WaitForRoute,
                     ExpectedRoute: "/cheer-config"),
                 new GuidedSetupStep(
                     Id: "twitch-cheers-toolbar",
                     Title: "Enable cheers and add sections here",
-                    Description: "The master toggle turns all cheer handling on or off without deleting your work. Add Section creates a new matching rule. A good pattern is one default section as a fallback plus optional keyword sections for themed commands like shock, buzz, or celebration.",
+                    Description: "The master toggle turns all cheer handling on or off without deleting your work. Add section creates a new matching rule. A good pattern is one default section as a fallback plus optional keyword sections for themed commands like shock, buzz, or celebration.",
                     TargetSelector: "[data-guided-setup='twitch-cheers-toolbar']",
                     NextMode: GuidedSetupNextMode.Manual),
                 new GuidedSetupStep(
@@ -272,7 +291,9 @@ public class TwitchIntegrationPlugin : IPlugin, IConfigurablePlugin, IPluginRout
 
     // ========== FLOW NODES (IFlowNodeProvider) ==========
 
-    public IEnumerable<IFlowNode> GetNodeTypes()
+    public IEnumerable<IFlowNode> GetNodeTypes() => CreateNodeTypes();
+
+    internal static IEnumerable<IFlowNode> CreateNodeTypes()
     {
         // Twitch event trigger nodes
         yield return new CheerTriggerNode();

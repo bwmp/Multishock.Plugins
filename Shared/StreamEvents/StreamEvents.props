@@ -1,0 +1,8 @@
+<Project>
+    <ItemGroup>
+        <Compile Include="$(MSBuildThisFileDirectory)../WebSocketTextReader.cs" Link="Shared/WebSocketTextReader.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)*.cs" Link="Shared/%(Filename).cs" />
+        <Content Include="$(MSBuildThisFileDirectory)EventActionEditor.razor" Link="Components/Config/EventActionEditor.razor" />
+        <Content Include="$(MSBuildThisFileDirectory)Reaction*.razor" Link="Components/Shared/%(Filename).razor" />
+    </ItemGroup>
+</Project>

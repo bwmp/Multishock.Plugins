@@ -23,32 +23,41 @@ public class ImageDetectionPlugin : IPlugin, IConfigurablePlugin, IPluginRoutePr
     // ========== PLUGIN METADATA ==========
 
     public string Id => PluginId;
-    public string Name => "Image Detection";
+    public string Name => "Image detection";
     public string Version => BuildStamp.Version;
-    public string Description => "Detects images on screen and triggers actions when found.";
+    public string Description => "Watch your screen for images, health bars and text, and send shocks, vibrations or beeps when they appear.";
 
     // ========== DEPENDENCY INJECTION ==========
 
     public void ConfigureServices(IServiceCollection services)
     {
+        services.AddSingleton<HybridDetectionAlgorithm>();
+
         // Register algorithm registry with default algorithms
         services.AddSingleton<AlgorithmRegistry>(sp =>
         {
             var registry = new AlgorithmRegistry();
             registry.Register(new TemplateMatchingAlgorithm());
             registry.Register(new MaskedTemplateMatchingAlgorithm());
+            registry.Register(sp.GetRequiredService<HybridDetectionAlgorithm>());
             return registry;
         });
 
         // Core services - use simple registration for Blazor DI compatibility
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+#if WINDOWS
+        services.AddSingleton<IScreenCaptureService, WindowsScreenCaptureService>();
+#elif MACCATALYST
+        services.AddSingleton<IScreenCaptureService, DesktopScreenCaptureService>();
+#else
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
         {
-            services.AddSingleton<IScreenCaptureService, WindowsScreenCaptureService>();
+            services.AddSingleton<IScreenCaptureService, LinuxScreenCaptureService>();
         }
         else
         {
             services.AddSingleton<IScreenCaptureService, NoopScreenCaptureService>();
         }
+#endif
         services.AddSingleton<CooldownManager>();
         services.AddSingleton<DetectionTriggerManager>();
         services.AddSingleton<RecentDetectionsService>(sp =>
@@ -58,14 +67,10 @@ public class ImageDetectionPlugin : IPlugin, IConfigurablePlugin, IPluginRoutePr
         });
 
         // Global hotkey service for region picker
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-        {
-            services.AddSingleton<IGlobalHotkeyService, WindowsGlobalHotkeyService>();
-        }
-        else
-        {
-            services.AddSingleton<IGlobalHotkeyService, NoopGlobalHotkeyService>();
-        }
+        services.AddSingleton<IGlobalHotkeyService>(sp =>
+            sp.GetService<IHostGlobalHotkeyService>() is { } hostHotkeys
+                ? new HostGlobalHotkeyService(hostHotkeys)
+                : new NoopGlobalHotkeyService());
 
         // Config service depends on IPluginHost
         services.AddSingleton<ImageConfigService>(sp =>
@@ -186,14 +191,14 @@ public class ImageDetectionPlugin : IPlugin, IConfigurablePlugin, IPluginRoutePr
     [
         new NavigationItem
         {
-            Text = "Image Detection",
+            Text = "Image detection",
             Href = "/imagedetection",
-            Icon = "scan-search",
+            Icon = "scan-eye",
             Order = 50
         },
         new NavigationItem
         {
-            Text = "Recent Detections",
+            Text = "Recent detections",
             Href = "/recent-detections",
             Icon = "history",
             Order = 51

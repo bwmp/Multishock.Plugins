@@ -11,17 +11,17 @@ namespace SpeechToText;
 /// <summary>
 /// Continuous speech recognition with sentence and word triggers.
 /// </summary>
-public class SpeechToTextPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider
+public class SpeechToTextPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProvider, IPluginWithStyles, IFlowNodeProvider, IPluginGuidedSetupProvider
 {
     public const string PluginId = "com.multishock.speechtotext";
 
     public string Id => PluginId;
 
-    public string Name => "SpeechToText";
+    public string Name => "Speech to text";
 
     public string Version => BuildStamp.Version;
 
-    public string Description => "Continuous speech recognition with sentence and word triggers.";
+    public string Description => "Use recognized words and sentences to trigger flows.";
 
     private SpeechToTextSettingsService? _settingsService;
     private SpeechRecognitionService? _recognitionService;
@@ -65,7 +65,7 @@ public class SpeechToTextPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProv
         ["minimumConfidence"] = 0.1,
         ["autoRestartOnFailure"] = true,
         ["restartDelayMs"] = 2000,
-        ["whisperModel"] = "TinyEn",
+        ["whisperModel"] = SpeechToTextSettingsService.DefaultWhisperModel,
         ["whisperModelPath"] = "",
         ["downloadModelIfMissing"] = true,
         ["segmentDurationMs"] = 3500,
@@ -102,11 +102,32 @@ public class SpeechToTextPlugin : IPlugin, IConfigurablePlugin, IPluginRouteProv
 
     public string? GetStylesheetId() => "speechtotext-styles";
 
+    public IEnumerable<GuidedSetupDefinition> GetGuidedSetups() =>
+    [
+        new GuidedSetupDefinition(
+            Id: "speechtotext-setup",
+            Title: "Set up speech recognition",
+            Description: "Check microphone input and recognize a test phrase.",
+            StartRoute: "/speechtotext",
+            Steps:
+            [
+                new GuidedSetupStep("speech-start", "Start listening",
+                    "Choose Start when you are ready to use your microphone. The first start may download a Whisper model. Settings lets you choose a model or supply a local file.",
+                    "[data-guided-setup='speech-start']", GuidedSetupNextMode.Manual),
+                new GuidedSetupStep("speech-level", "Check the microphone",
+                    "Speak normally and watch the input level. If it stays at zero, check your microphone settings. Linux uses the system default input and requires parec.",
+                    "[data-guided-setup='speech-level']", GuidedSetupNextMode.Manual),
+                new GuidedSetupStep("speech-sentences", "Verify a phrase",
+                    "Say a short phrase and pause. Check the transcript and confidence here before using the phrase in a flow. Choose Stop to finish listening.",
+                    "[data-guided-setup='speech-sentences']", GuidedSetupNextMode.Manual)
+            ])
+    ];
+
     public IEnumerable<NavigationItem> GetNavigationItems() =>
     [
         new NavigationItem
         {
-            Text = "SpeechToText",
+            Text = "Speech to text",
             Href = "/speechtotext",
             Icon = "mic",
             Order = 50

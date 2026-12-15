@@ -20,21 +20,7 @@ public partial class ImageConfigService
 
             try
             {
-                var exportModule = JsonSerializer.Deserialize<DetectionModule>(
-                    JsonSerializer.Serialize(module, JsonOptions), JsonOptions)!;
-
-                foreach (var image in exportModule.Images.Values)
-                {
-                    if (!string.IsNullOrEmpty(image.FilePath))
-                        image.FilePath = MakeRelativePath(moduleId, image.FilePath);
-
-                    if (!string.IsNullOrEmpty(image.Meter.RegionPreviewPath))
-                        image.Meter.RegionPreviewPath = MakeRelativePath(moduleId, image.Meter.RegionPreviewPath);
-
-                    if (!string.IsNullOrEmpty(image.Ocr.RegionPreviewPath))
-                        image.Ocr.RegionPreviewPath = MakeRelativePath(moduleId, image.Ocr.RegionPreviewPath);
-                }
-
+                var exportModule = CreatePortableModule(moduleId, module);
                 var zipPath = Path.Combine(outputPath, $"{moduleId}.msmodule");
 
                 if (File.Exists(zipPath))
@@ -232,14 +218,14 @@ public partial class ImageConfigService
         }
 
         _state.Modules[module.Id] = module;
-        SaveConfig();
+        SaveConfig(module.Id);
     }
 
     private string GetUniqueModuleId(string baseId)
     {
         var moduleId = baseId;
         var counter = 1;
-        while (_state.Modules.ContainsKey(moduleId))
+        while (_state.Modules.ContainsKey(moduleId) || Directory.Exists(GetModulePath(moduleId)))
         {
             moduleId = $"{baseId}-{counter++}";
         }

@@ -10,6 +10,19 @@
     "include-v-in-tag": true,
     "tag-separator": "-",
     "packages": {
+        "Plugins/HeartRateIntegration": {
+            "release-type": "simple",
+            "component": "HeartRateIntegration",
+            "changelog-path": "CHANGELOG.md",
+            "extra-files": [
+                "HeartRateIntegration.csproj",
+                {
+                    "type": "json",
+                    "path": "plugin.json",
+                    "jsonpath": "$.version"
+                }
+            ]
+        },
         "Plugins/TwitchIntegration": {
             "release-type": "simple",
             "component": "TwitchIntegration",
@@ -33,6 +46,16 @@
                     "type": "json",
                     "path": "plugin.json",
                     "jsonpath": "$.version"
+                },
+                {
+                    "type": "json",
+                    "path": "plugin.linux.json",
+                    "jsonpath": "$.version"
+                },
+                {
+                    "type": "json",
+                    "path": "plugin.macos.json",
+                    "jsonpath": "$.version"
                 }
             ]
         },
@@ -42,19 +65,6 @@
             "changelog-path": "CHANGELOG.md",
             "extra-files": [
                 "OBSIntegration.csproj",
-                {
-                    "type": "json",
-                    "path": "plugin.json",
-                    "jsonpath": "$.version"
-                }
-            ]
-        },
-        "Plugins/ThroneIntegration": {
-            "release-type": "simple",
-            "component": "ThroneIntegration",
-            "changelog-path": "CHANGELOG.md",
-            "extra-files": [
-                "ThroneIntegration.csproj",
                 {
                     "type": "json",
                     "path": "plugin.json",
@@ -94,6 +104,32 @@
             "changelog-path": "CHANGELOG.md",
             "extra-files": [
                 "RandomNodes.csproj",
+                {
+                    "type": "json",
+                    "path": "plugin.json",
+                    "jsonpath": "$.version"
+                }
+            ]
+        },
+        "Plugins/SteamVROverlay": {
+            "release-type": "simple",
+            "component": "SteamVROverlay",
+            "changelog-path": "CHANGELOG.md",
+            "extra-files": [
+                "SteamVROverlay.csproj",
+                {
+                    "type": "json",
+                    "path": "plugin.json",
+                    "jsonpath": "$.version"
+                }
+            ]
+        },
+        "Plugins/WebSocketControl": {
+            "release-type": "simple",
+            "component": "WebSocketControl",
+            "changelog-path": "CHANGELOG.md",
+            "extra-files": [
+                "WebSocketControl.csproj",
                 {
                     "type": "json",
                     "path": "plugin.json",

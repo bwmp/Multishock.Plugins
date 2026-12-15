@@ -2,232 +2,186 @@
 @using MultiShock.PluginSdk
 @using MultiShock.PluginSdk.Components
 @using OBSIntegration.Services
-@inject ObsWebSocketService ObsService
-@inject ObsConfigService ConfigService
 @implements IDisposable
+@inject IPluginHost PluginHost
 
-<div class="p-4">
-    <div class="flex items-center gap-2 mb-4 p-2 rounded-md bg-app-surface border border-app-border">
-        @if (!ObsService.IsConnected)
-        {
-            <Button Variant="outline" Size="sm" Disabled="@ObsService.IsConnecting"
-                OnClick="Connect" Class="w-8 h-8 p-0 flex items-center justify-center">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14m-7-7l7 7-7 7" />
-                </svg>
-            </Button>
-        }
-        else
-        {
-            <Button Variant="danger" Size="sm" OnClick="Disconnect" Class="w-8 h-8 p-0 flex items-center justify-center">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                        d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                </svg>
-            </Button>
-        }
-
-        <div class="w-px h-5 bg-app-border"></div>
-
+<PageHeader Title="OBS"
+            Icon="monitor"
+            Description="Connect to OBS Studio to switch scenes, toggle sources and react to stream events from a flow.">
+    <Meta>
         @if (ObsService.IsConnected)
         {
-            <div class="text-green-500 flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-green-500"></span>
-                Connected to @ObsService.ConnectedHost
-                @if (!string.IsNullOrEmpty(ObsService.ObsVersion))
-                {
-                    <span class="text-xs text-app-muted">(OBS @ObsService.ObsVersion)</span>
-                }
-            </div>
+            <span class="chip chip-ok" role="status"><span class="status-dot bg-app-success"></span> Connected</span>
+            <span class="text-xs text-app-subtle">@ObsService.ConnectedHost@(string.IsNullOrEmpty(ObsService.ObsVersion) ? "" : $" · OBS {ObsService.ObsVersion}")</span>
         }
         else if (ObsService.IsConnecting)
         {
-            <span class="text-yellow-500 flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-yellow-500"></span>
-                Connecting...
-            </span>
+            <span class="chip chip-info" role="status"><span class="status-dot bg-app-info"></span> Connecting</span>
         }
         else
         {
-            <div class="text-red-500 flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-red-500"></span>
-                Disconnected
-            </div>
+            <span class="chip chip-neutral" role="status"><span class="status-dot bg-app-subtle"></span> Disconnected</span>
         }
-
-        <div class="flex-1"></div>
-
-        <div class="flex items-center gap-2">
-            <svg class="w-5 h-5" style="color: #302E70;" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
-            </svg>
-            <span class="text-sm font-semibold text-app-text">OBS Integration</span>
-        </div>
-    </div>
-
-    <div class="space-y-4">
-        <Card Title="Connection Settings">
-            <div class="space-y-4">
-                <div class="grid grid-cols-2 gap-4">
-                    <div>
-                        <label class="block text-sm mb-1 text-app-muted">Host</label>
-                        <TextInput Placeholder="localhost" Value="@Host" ValueChanged="@((value) => Host = value ?? "localhost")" />
-                    </div>
-                    <div>
-                        <label class="block text-sm mb-1 text-app-muted">Port</label>
-                        <TextInput Placeholder="4455" Value="@PortString" ValueChanged="@((value) => PortString = value ?? "4455")" />
-                    </div>
-                </div>
-                <div>
-                    <label class="block text-sm mb-1 text-app-muted">Password (optional)</label>
-                    <TextInput Placeholder="Leave empty if no password set in OBS"
-                        Value="@Password" ValueChanged="@((value) => Password = value ?? "")" />
-                </div>
-                <div class="flex items-center gap-4">
-                    <Toggle Label="Auto-connect on startup" Value="AutoConnect" ValueChanged="@ToggleAutoConnect" />
-                </div>
-                <div class="flex gap-2">
-                    @if (!ObsService.IsConnected)
-                    {
-                        <Button Text="@(ObsService.IsConnecting ? "Connecting..." : "Connect")"
-                            Variant="primary" Disabled="@ObsService.IsConnecting" OnClick="Connect" />
-                        <Button Text="Save Settings" Variant="secondary" OnClick="SaveSettings" />
-                    }
-                    else
-                    {
-                        <Button Text="Disconnect" Variant="secondary" OnClick="Disconnect" />
-                    }
-                </div>
-            </div>
-        </Card>
-
-        @if (!string.IsNullOrEmpty(ErrorMessage))
-        {
-            <Card Class="border-red-500">
-                <div class="flex items-center gap-2 text-red-500">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                            d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                    <span>@ErrorMessage</span>
-                </div>
-            </Card>
-        }
-
-        @if (ObsService.IsConnected || EventLog.Count > 0)
-        {
-            <Card>
-                <Header>
-                    <span>Event Log</span>
-                    <Button Text="Clear" Variant="secondary" Size="sm" OnClick="ClearLog" />
-                </Header>
-                <ChildContent>
-                    <div class="space-y-1 max-h-64 overflow-y-auto">
-                        @if (EventLog.Count == 0)
-                        {
-                            <p class="text-sm text-app-muted">No events yet. Waiting for OBS events...</p>
-                        }
-                        else
-                        {
-                            @foreach (var log in EventLog.TakeLast(50).Reverse())
-                            {
-                                <div class="flex gap-2 text-xs font-mono py-1 px-2 rounded"
-                                    style="background: rgba(255, 255, 255, 0.02);">
-                                    <span class="text-app-muted">[@log.Time.ToString("HH:mm:ss")]</span>
-                                    <span class="@(log.IsError ? "text-red-500" : "text-app-text")">@log.Message</span>
-                                </div>
-                            }
-                        }
-                    </div>
-                </ChildContent>
-            </Card>
-        }
-
+    </Meta>
+    <Actions>
+        <Button Text="Guided setup" Icon="route" Variant="ghost" Size="sm" OnClick="@(() => PluginHost.StartPluginGuidedSetup(OBSIntegrationPlugin.PluginId))" />
         @if (ObsService.IsConnected)
         {
-            <Card>
-                <Header>
-                    <span>Scenes</span>
-                    <Button Text="Refresh" Variant="secondary" Size="sm" OnClick="RefreshScenes" />
-                </Header>
-                <ChildContent>
-                    @if (Scenes.Count == 0)
-                    {
-                        <p class="text-sm text-app-muted">Loading scenes...</p>
-                    }
-                    else
-                    {
-                        <div class="flex flex-wrap gap-2">
-                            @foreach (var scene in Scenes)
-                            {
-                                <Button Text="@scene"
+            <Button data-guided-setup="obs-connect" Variant="secondary" Icon="plug-zap" Text="Disconnect" OnClick="Disconnect" />
+        }
+        else
+        {
+            <Button data-guided-setup="obs-connect" Variant="primary" Icon="plug" Text="@(ObsService.IsConnecting ? "Connecting…" : "Connect")"
+                    Title="@(ObsService.IsConnecting ? "Waiting for OBS to connect" : !PortValid || string.IsNullOrWhiteSpace(Host) ? "Enter an OBS host and a valid port first" : null)" Disabled="@(ObsService.IsConnecting || !PortValid || string.IsNullOrWhiteSpace(Host))" OnClick="Connect" />
+        }
+    </Actions>
+</PageHeader>
+
+<div class="max-w-4xl space-y-4">
+
+    @if (ConfigService.SecretsWarning is { } secretsWarning)
+    {
+        <Alert Variant="warning" Title="Secure storage">@secretsWarning</Alert>
+    }
+
+    <Card Title="Connection" Description="Host, port and password apply on the next connection. Save changes or connect to save all settings.">
+        <SettingRow Label="Host" Description="Address of the computer running OBS."><TextInput Class="[&_label]:sr-only" Label="OBS host" data-guided-setup="obs-address" Value="@Host" ValueChanged="@(value => Host = value ?? string.Empty)" /></SettingRow>
+        <SettingRow Label="Port" Description="WebSocket server port, from 1 to 65535."><div class="w-28"><NumberInput Class="[&_label]:sr-only" Label="OBS port" Min="1" Max="65535" Step="1" Value="Port" ValueChanged="@(value => Port = value)" Error="@PortError" /></div></SettingRow>
+        <SettingRow Label="Password" Description="Leave empty if OBS has no password."><TextInput Class="[&_label]:sr-only" Label="OBS password" InputType="password" Value="@Password" ValueChanged="@(value => Password = value ?? string.Empty)" /></SettingRow>
+        <SettingRow Label="Auto-connect on startup" Description="Connect when MultiShock opens."><Toggle AriaLabel="Auto-connect to OBS on startup" Value="AutoConnect" ValueChanged="@ToggleAutoConnect" /></SettingRow>
+        @if (string.IsNullOrWhiteSpace(Host) || !PortValid) { <p class="text-sm text-app-muted">Enter an OBS host and a whole port from 1 to 65535 to connect and save.</p> }
+        <details data-guided-setup="obs-server" class="group/obs-setup border-t border-app-border">
+            <summary class="flex cursor-pointer list-none items-center justify-between gap-4 rounded-panel py-3 [&::-webkit-details-marker]:hidden">
+                <span class="min-w-0">
+                    <span class="panel-title block">Enable the OBS WebSocket server</span>
+                    <span class="panel-desc block">Find the server settings in OBS Studio.</span>
+                </span>
+                <LucideIcon Name="chevron-right" Size="16" Class="shrink-0 text-app-muted transition-transform group-open/obs-setup:rotate-90" />
+            </summary>
+            <div class="space-y-2 border-t border-app-border py-3 text-sm text-app-muted">
+                <ol class="list-inside list-decimal space-y-1">
+                    <li>Open OBS Studio.</li>
+                    <li>Go to <strong class="font-medium text-app-text">Tools</strong> &rarr; <strong class="font-medium text-app-text">WebSocket Server Settings</strong>.</li>
+                    <li>Tick <strong class="font-medium text-app-text">Enable WebSocket server</strong>.</li>
+                    <li>Set a password if you want one, and note the port (default 4455).</li>
+                    <li>Click <strong class="font-medium text-app-text">Apply</strong>.</li>
+                </ol>
+                <p>The WebSocket server ships with OBS Studio 28.0 and later.</p>
+            </div>
+        </details>
+        @if (!string.IsNullOrEmpty(ErrorMessage))
+        {
+            <Alert Variant="danger" Title="@ErrorTitle">@ErrorMessage</Alert>
+        }
+        <div class="flex items-center justify-end gap-3 border-t border-app-border pt-3">
+            <p class="text-sm text-app-muted" role="status">@(IsDirty ? "Unsaved changes" : HasSaved ? "Saved" : null)</p>
+            <Button Text="Save changes" Disabled="@(!IsDirty || !PortValid || string.IsNullOrWhiteSpace(Host))" Title="@(!PortValid || string.IsNullOrWhiteSpace(Host) ? "Enter an OBS host and a valid port first" : !IsDirty ? "No unsaved changes" : null)" OnClick="() => SaveSettings()" />
+        </div>
+    </Card>
+
+    @if (ObsService.IsConnected)
+    {
+        <Card Title="Scenes" Description="Selecting a scene switches OBS to it.">
+            <Actions>
+                <Button Text="Refresh" Variant="secondary" Size="sm" Icon="refresh-cw" OnClick="RefreshScenes" />
+            </Actions>
+            <ChildContent>
+                @if (Scenes.Count == 0)
+                {
+                    <p class="text-sm text-app-muted">No scenes reported yet.</p>
+                }
+                else
+                {
+                    <div class="flex flex-wrap gap-2">
+                        @foreach (var scene in Scenes)
+                        {
+                            <Button Text="@scene"
                                     Variant="@(scene == CurrentScene ? "primary" : "secondary")"
                                     Size="sm"
+                                    Icon="@(scene == CurrentScene ? "check" : null)"
+                                    aria-pressed="@(scene == CurrentScene ? "true" : "false")"
                                     OnClick="@(() => SwitchToScene(scene))" />
-                            }
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </Card>
+    }
+
+        <Card Title="Event log" Description="Recent OBS events seen by this plugin.">
+            <Actions>
+                @if (EventLog.Count > 0) { <Button Text="Clear" Variant="ghost" Size="sm" Icon="eraser" OnClick="ClearLog" /> }
+            </Actions>
+            <ChildContent>
+                @if (EventLog.Count == 0)
+                {
+                    <div class="py-2 text-sm text-app-muted"><p>No OBS events yet</p><p class="text-xs text-app-subtle">@(ObsService.IsConnected ? "Scene and stream events will appear here as OBS sends them." : "Connect to OBS to see scene and stream events.")</p></div>
+                }
+                else
+                {
+                    <div class="scrollable-area max-h-64 space-y-0.5 overflow-y-auto">
+                        @foreach (var log in EventLog.TakeLast(50).Reverse())
+                        {
+                            <div class="flex gap-2 rounded-ctl bg-app-surface-2 px-2 py-1 text-sm">
+                                <span class="shrink-0 font-mono text-xs tabular-nums text-app-subtle">@log.Time.ToString("HH:mm:ss")</span>
+                                <span class="@(log.IsError ? "text-app-danger" : "text-app-text")">@log.Message</span>
+                            </div>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </Card>
+
+    <Card Title="Flow nodes" Description="What this plugin adds to the flow editor.">
+        <div class="grid gap-6 md:grid-cols-2">
+            <div>
+                <div class="section-label mb-2">Actions</div>
+                <dl class="space-y-1.5 text-sm">
+                    @foreach (var node in ActionNodes)
+                    {
+                        <div class="flex gap-2">
+                            <dt class="shrink-0 font-medium text-app-text">@node.Name</dt>
+                            <dd class="min-w-0 text-app-muted">@node.Description</dd>
                         </div>
                     }
-                </ChildContent>
-            </Card>
-        }
-
-        <Card Title="Available Flow Nodes">
-            <div class="grid gap-4 md:grid-cols-2">
-                <div>
-                    <h4 class="text-sm font-semibold mb-2 text-app-primary">Action Nodes</h4>
-                    <div class="space-y-1 text-sm">
-                        @foreach (var node in ActionNodes)
-                        {
-                            <div class="flex items-center gap-2">
-                                <span class="w-2 h-2 rounded-full" style="background: #302E70;"></span>
-                                <span class="font-semibold text-app-text">@node.Name</span>
-                                <span class="text-app-muted">- @node.Description</span>
-                            </div>
-                        }
-                    </div>
-                </div>
-                <div>
-                    <h4 class="text-sm font-semibold mb-2 text-app-primary">Trigger Nodes</h4>
-                    <div class="space-y-1 text-sm">
-                        @foreach (var node in TriggerNodes)
-                        {
-                            <div class="flex items-center gap-2">
-                                <span class="w-2 h-2 rounded-full" style="background: #302E70;"></span>
-                                <span class="font-semibold text-app-text">@node.Name</span>
-                                <span class="text-app-muted">- @node.Description</span>
-                            </div>
-                        }
-                    </div>
-                </div>
+                </dl>
             </div>
-        </Card>
-
-        <Card Title="OBS WebSocket Setup">
-            <div class="text-sm space-y-2 text-app-muted">
-                <p>To use OBS Integration, you need to enable the WebSocket server in OBS:</p>
-                <ol class="list-decimal list-inside space-y-1 pl-2">
-                    <li>Open OBS Studio</li>
-                    <li>Go to <strong class="text-app-text">Tools</strong> &rarr; <strong class="text-app-text">WebSocket Server Settings</strong></li>
-                    <li>Check <strong class="text-app-text">"Enable WebSocket server"</strong></li>
-                    <li>Set a password if desired (recommended for security)</li>
-                    <li>Note the port number (default: 4455)</li>
-                    <li>Click <strong class="text-app-text">Apply</strong> or <strong class="text-app-text">OK</strong></li>
-                </ol>
-                <p class="mt-2">OBS WebSocket is included by default in OBS Studio 28.0 and later.</p>
+            <div>
+                <div class="section-label mb-2">Triggers</div>
+                <dl class="space-y-1.5 text-sm">
+                    @foreach (var node in TriggerNodes)
+                    {
+                        <div class="flex gap-2">
+                            <dt class="shrink-0 font-medium text-app-text">@node.Name</dt>
+                            <dd class="min-w-0 text-app-muted">@node.Description</dd>
+                        </div>
+                    }
+                </dl>
             </div>
-        </Card>
-    </div>
+        </div>
+    </Card>
+
+
 </div>
 
 @code {
     private string Host = "localhost";
-    private string PortString = "4455";
+    private double? Port = 4455;
+    private string? PortError => Port is null ? "Enter a value. Not saved."
+        : Port is not (>= 1 and <= 65535) ? "Enter 1 to 65535. Not saved."
+        : Port != Math.Truncate(Port.Value) ? "Enter a whole number. Not saved." : null;
+    private bool PortValid => PortError is null;
+    private bool IsDirty => Host != ConfigService.Host || Port != ConfigService.Port || Password != (ConfigService.Password ?? "") || AutoConnect != ConfigService.AutoConnect;
     private string Password = "";
     private bool AutoConnect;
     private string? ErrorMessage;
+    private string ErrorTitle = "OBS error";
+    private bool HasSaved;
     private List<LogEntry> EventLog = new();
     private List<string> Scenes = new();
     private string? CurrentScene;
+    private CancellationTokenSource? _sceneRefresh;
+    private bool _disposed;
 
     private record LogEntry(DateTime Time, string Message, bool IsError = false);
 
@@ -252,8 +206,13 @@
         ("Filter Enabled Changed", "Triggers when a filter is enabled/disabled"),
     ];
 
+    private ObsWebSocketService ObsService { get; set; } = null!;
+    private ObsConfigService ConfigService { get; set; } = null!;
+
     protected override void OnInitialized()
     {
+        ObsService = PluginServiceLocator.GetRequiredService<ObsWebSocketService>(OBSIntegrationPlugin.PluginId);
+        ConfigService = PluginServiceLocator.GetRequiredService<ObsConfigService>(OBSIntegrationPlugin.PluginId);
         ObsService.ConnectionStateChanged += OnConnectionStateChanged;
         ObsService.ErrorOccurred += OnError;
         ObsService.StatusMessage += OnStatusMessage;
@@ -261,7 +220,7 @@
 
         // Load saved settings
         Host = ConfigService.Host;
-        PortString = ConfigService.Port.ToString();
+        Port = ConfigService.Port;
         Password = ConfigService.Password ?? "";
         AutoConnect = ConfigService.AutoConnect;
 
@@ -274,53 +233,96 @@
     private async Task Connect()
     {
         ErrorMessage = null;
-        SaveSettings();
-        AddLog($"Connecting to {Host}:{PortString}...");
+        if (!PortValid || string.IsNullOrWhiteSpace(Host)) { ErrorMessage = "Enter a whole port from 1 to 65535."; return; }
+        if (!SaveSettings()) return;
+        var port = (int)Port!.Value;
+        AddLog($"Connecting to {Host}:{port}…");
 
-        if (!int.TryParse(PortString, out var port))
-        {
-            port = 4455;
-        }
-
-        var success = await ObsService.ConnectAsync(Host, port, string.IsNullOrEmpty(Password) ? null : Password);
-        if (success)
-        {
-            await RefreshScenes();
-        }
+        await ObsService.ConnectAsync(Host, port, string.IsNullOrEmpty(Password) ? null : Password);
     }
 
     private async Task Disconnect()
     {
         await ObsService.DisconnectAsync();
-        Scenes.Clear();
-        CurrentScene = null;
         AddLog("Disconnected");
     }
 
-    private void SaveSettings()
+    private bool SaveSettings()
     {
-        ConfigService.Host = Host;
-        if (int.TryParse(PortString, out var port))
+        if (!PortValid || string.IsNullOrWhiteSpace(Host)) { ErrorMessage = "Enter a whole port from 1 to 65535."; return false; }
+        HasSaved = false;
+        ErrorMessage = null;
+        try
         {
-            ConfigService.Port = port;
+            ConfigService.SaveConnection(Host, (int)Port!.Value, AutoConnect);
         }
-        ConfigService.Password = string.IsNullOrEmpty(Password) ? null : Password;
-        AddLog("Settings saved");
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ErrorTitle = "Couldn't save the connection";
+            ErrorMessage = "Check available disk space and write access to the OBS plugin data folder, then try again.";
+            return false;
+        }
+        try
+        {
+            ConfigService.Password = string.IsNullOrEmpty(Password) ? null : Password;
+        }
+        // Catches the SDK's PluginSecureStorageException without naming it, so this page still loads on hosts older than SDK 1.17.0.
+        catch (Exception ex)
+        {
+            ErrorTitle = "Couldn't save the password";
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        HasSaved = true;
+        return true;
     }
 
     private void ToggleAutoConnect(bool enabled)
     {
         AutoConnect = enabled;
-        ConfigService.AutoConnect = enabled;
-        AddLog(enabled ? "Auto-connect enabled" : "Auto-connect disabled");
+
     }
 
     private async Task RefreshScenes()
     {
-        var scenes = await ObsService.GetSceneListAsync();
-        Scenes = scenes.Select(s => s.SceneName).ToList();
-        CurrentScene = await ObsService.GetCurrentProgramSceneAsync();
-        StateHasChanged();
+        if (_disposed || _sceneRefresh is not null || !ObsService.IsConnected)
+            return;
+
+        using var refresh = new CancellationTokenSource();
+        _sceneRefresh = refresh;
+        try
+        {
+            var response = await ObsService.GetSceneListResponseAsync(refresh.Token);
+            if (refresh.IsCancellationRequested || !ObsService.IsConnected)
+                return;
+
+            if (response?.Scenes is null)
+            {
+                OnError("Could not get the scene list from OBS.");
+                return;
+            }
+
+            Scenes = response.Scenes.Select(s => s.SceneName).ToList();
+            CurrentScene = response.CurrentProgramSceneName;
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) when (refresh.IsCancellationRequested || !ObsService.IsConnected) { }
+        catch (Exception ex) when (ex is System.Net.WebSockets.WebSocketException or ObjectDisposedException or System.Text.Json.JsonException)
+        {
+            if (!refresh.IsCancellationRequested && ObsService.IsConnected)
+                OnError("Could not get the scene list from OBS.");
+        }
+        finally
+        {
+            if (_sceneRefresh == refresh)
+                _sceneRefresh = null;
+        }
+    }
+
+    private void CancelSceneRefresh()
+    {
+        _sceneRefresh?.Cancel();
+        _sceneRefresh = null;
     }
 
     private async Task SwitchToScene(string sceneName)
@@ -352,10 +354,18 @@
     {
         InvokeAsync(() =>
         {
-            AddLog(connected ? "Connected to OBS!" : "Disconnected from OBS");
+            if (_disposed) return;
+            AddLog(connected ? "Connected to OBS" : "Disconnected from OBS");
             if (connected)
             {
+                ErrorMessage = null;
                 _ = RefreshScenes();
+            }
+            else
+            {
+                CancelSceneRefresh();
+                Scenes.Clear();
+                CurrentScene = null;
             }
             StateHasChanged();
         });
@@ -363,10 +373,12 @@
 
     private void OnError(string error)
     {
+        var connectionFailed = ObsService.IsConnecting && !ObsService.IsConnected;
         InvokeAsync(() =>
         {
+            ErrorTitle = connectionFailed ? "OBS connection failed" : "OBS error";
             ErrorMessage = error;
-            AddLog($"Error: {error}", isError: true);
+            AddLog(error, isError: true);
             StateHasChanged();
         });
     }
@@ -396,6 +408,8 @@
 
     public void Dispose()
     {
+        _disposed = true;
+        CancelSceneRefresh();
         ObsService.ConnectionStateChanged -= OnConnectionStateChanged;
         ObsService.ErrorOccurred -= OnError;
         ObsService.StatusMessage -= OnStatusMessage;

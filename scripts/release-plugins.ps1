@@ -3,13 +3,15 @@
     Builds each plugin, generates/validates a Manifest v2 plugin.json, packages it as a
     .msplugin (zip) archive, and computes a SHA-256 checksum for the plugin index.
 
-    Usage: .\release-plugins.ps1 [-Plugin "PluginName"] [-SdkVersion "1.12.1"] [-MinAppVersion "4.0.0"]
+    Usage: .\release-plugins.ps1 [-Plugin "PluginName"] [-Platform "linux-x64"] [-MinAppVersion "4.0.0"]
 #>
 
 param(
     [string]$Plugin = "",
     [string]$SdkVersion = "",
     [string]$MinAppVersion = "",
+    [ValidateSet("win-x64", "linux-x64")]
+    [string]$Platform = $(if ($IsLinux) { "linux-x64" } else { "win-x64" }),
     [string]$CatalogBaseUrl = "https://github.com/bwmp/Multishock.Plugins/releases/download/plugin-catalog"
 )
 
@@ -33,13 +35,14 @@ function New-PluginManifestV2 {
         [string]$CsprojPath,
         [string]$PluginId,
         [string]$SdkVersion,
-        [string]$MinAppVersion
+        [string]$MinAppVersion,
+        [string]$ManifestPath
     )
 
     $existing = $null
-    $existingPath = Join-Path (Split-Path $CsprojPath -Parent) "plugin.json"
+    $existingPath = $ManifestPath
     if (Test-Path $existingPath) {
-        try { $existing = Get-Content $existingPath -Raw | ConvertFrom-Json } catch { }
+        $existing = Get-Content $existingPath -Raw | ConvertFrom-Json -ErrorAction Stop
     }
 
     $description = Get-CsprojProperty $CsprojPath "Description"
@@ -69,12 +72,13 @@ function New-PluginManifestV2 {
     elseif ($existing.minAppVersion) { $manifest.minAppVersion = $existing.minAppVersion }
     if ($SdkVersion)  { $manifest.sdkVersion = $SdkVersion }
     elseif ($existing.sdkVersion) { $manifest.sdkVersion = $existing.sdkVersion }
+    if ($null -ne $existing.hotReload) {
+        if ($existing.hotReload -isnot [bool]) { throw "Manifest 'hotReload' must be a JSON boolean" }
+        $manifest.hotReload = $existing.hotReload
+    }
     $manifest.tags = @($existing.tags | Where-Object { $_ })
-    $platforms = @($existing.platforms | Where-Object { $_ })
-    if ($platforms.Count -eq 0) { $platforms = @("win-x64") }
-    # Assign the array outside an `if` expression. PowerShell enumerates a single-item
-    # array emitted by an expression, which previously serialized this as a JSON string.
-    $manifest.platforms = $platforms
+    # Each release asset contains the binary for only one of the declared build targets.
+    $manifest.platforms = @($Platform)
 
     return $manifest
 }
@@ -127,22 +131,41 @@ $ScriptsDir = $PSScriptRoot
 $PluginsRepoRoot = Split-Path -Parent $ScriptsDir
 $RepoRoot = Join-Path $PluginsRepoRoot "Plugins"
 
+if ($Platform -eq "linux-x64" -and -not $IsLinux) {
+    throw "Linux packages must be built with PowerShell on Linux so platform-specific code and native libraries are included."
+}
+if ($Platform -eq "win-x64" -and $IsLinux) {
+    throw "Windows packages must be built on Windows. Use -Platform linux-x64 on Linux."
+}
+
+function Get-ReleaseManifestPath {
+    param([string]$PluginFolder)
+    $linuxManifest = Join-Path $PluginFolder "plugin.linux.json"
+    if ($Platform -eq "linux-x64" -and (Test-Path $linuxManifest)) { return $linuxManifest }
+    return Join-Path $PluginFolder "plugin.json"
+}
+
 $ReleaseOutputDir = Join-Path $PluginsRepoRoot "releases"
 
 # Create release output directory
 New-Item -ItemType Directory -Force -Path $ReleaseOutputDir | Out-Null
 
-# Find all plugin projects: any folder with a matching .csproj (plugins are not
-# required to carry a "*Plugin" name suffix - e.g. TwitchIntegration, VRChatOSC)
+$releaseConfig = Get-Content (Join-Path $PluginsRepoRoot "release-please-config.json") -Raw | ConvertFrom-Json
+$releasePaths = @($releaseConfig.packages.PSObject.Properties.Name)
+
+# Use the same release lineup for versioned releases and the installable catalog.
 $PluginFolders = Get-ChildItem -Path $RepoRoot -Directory | Where-Object {
-    $_.Name -ne "PluginTemplate" -and
+    "Plugins/$($_.Name)" -in $releasePaths -and
     (Test-Path (Join-Path $_.FullName "$($_.Name).csproj"))
+} | Where-Object {
+    $metadata = Get-Content (Get-ReleaseManifestPath $_.FullName) -Raw | ConvertFrom-Json
+    $Platform -in @($metadata.platforms)
 }
 
 if ($Plugin) {
     $PluginFolders = $PluginFolders | Where-Object { $_.Name -eq $Plugin -or $_.Name -eq "${Plugin}Plugin" }
     if ($PluginFolders.Count -eq 0) {
-        Write-Host "Error: Plugin '$Plugin' not found!" -ForegroundColor Red
+        Write-Host "Error: Plugin '$Plugin' not found or not enabled for release!" -ForegroundColor Red
         exit 1
     }
 }
@@ -154,6 +177,12 @@ if ($PluginFolders.Count -eq 0) {
 
 Write-Host "Creating release builds for $($PluginFolders.Count) plugin(s)..." -ForegroundColor White
 Write-Host ""
+
+# Every plugin references the SDK version pinned in Directory.Build.props.
+$sharedSdkVersion = Get-CsprojProperty (Join-Path $PluginsRepoRoot "Directory.Build.props") "PluginSdkVersion"
+if (-not $sharedSdkVersion -or ($SdkVersion -and $SdkVersion -ne $sharedSdkVersion)) {
+    throw "Release metadata must match PluginSdkVersion in Directory.Build.props."
+}
 
 $ReleasedPlugins = @()
 $FailedPlugins = @()
@@ -182,48 +211,23 @@ foreach ($folder in $PluginFolders) {
 
         # Build
         Write-Host "  → Building..." -ForegroundColor Yellow
-        # Some plugin projects create a developer package after every build. Redirect
-        # that target away from the user's real MultiShock plugin directory in local runs.
-        $localBuildPluginDir = Join-Path $folder.FullName "bin\CatalogBuildInstall"
-        dotnet build $csprojPath -c Release --nologo -v q -property:LocalPluginDir=$localBuildPluginDir
-
+        dotnet build $csprojPath -c Release --nologo -v q -p:SkipPluginPackaging=true
         if ($LASTEXITCODE -ne 0) { throw "Build failed" }
 
-        # Resolve the actual TargetDir instead of assuming net10.0. Windows-specific
-        # plugins use TFMs such as net10.0-windows10.0.22621.0 and otherwise produced
-        # manifest-only packages from a stale/empty net10.0 directory.
-        $targetDirOutput = dotnet msbuild $csprojPath -nologo -getProperty:TargetDir -property:Configuration=Release
-        if ($LASTEXITCODE -ne 0) { throw "Could not resolve the build output directory" }
-        $buildOutput = ($targetDirOutput | Where-Object { $_ -and (Test-Path $_ -PathType Container) } | Select-Object -Last 1)
-        if (-not $buildOutput) { throw "Build output directory could not be resolved for $pluginName" }
-        $entryAssembly = Join-Path $buildOutput "$pluginName.dll"
-        if (-not (Test-Path $entryAssembly -PathType Leaf)) { throw "Built entry assembly not found: $entryAssembly" }
-
+        # Lay out the package with the same MSBuild target developers use locally, so the
+        # catalog artifact never drifts from what `dotnet build` produces.
         $tempDir = Join-Path $folder.FullName "bin\Publish"
-
         if (Test-Path $tempDir) { Remove-Item -Recurse -Force $tempDir }
-        New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
-
-        # Include the plugin's own assemblies plus any dependency/native files, so the
-        # .msplugin package is self-contained (excluding the SDK, which the host provides).
-        Get-ChildItem -Path $buildOutput -Recurse -File | Where-Object {
-            $_.Name -notin @("MultiShock.PluginSdk.dll", "PiShock.MultiShock.PluginSdk.dll") -and (
-                $_.Extension -in @(".dll", ".pdb", ".json") -or
-                $_.Directory.Name -eq "native" -or
-                $_.FullName -match '[\\/]runtimes[\\/]'
-            )
-        } | ForEach-Object {
-            $relative = $_.FullName.Substring($buildOutput.Length).TrimStart('\', '/')
-            $dest = Join-Path $tempDir $relative
-            New-Item -ItemType Directory -Force -Path (Split-Path $dest -Parent) | Out-Null
-            Copy-Item $_.FullName -Destination $dest
-        }
+        dotnet msbuild $csprojPath -nologo -v q -t:StagePluginPackage -p:Configuration=Release "-p:PluginStagingDir=$tempDir"
+        if ($LASTEXITCODE -ne 0) { throw "Packaging failed" }
+        $entryAssembly = Join-Path $tempDir "$pluginName.dll"
+        if (-not (Test-Path $entryAssembly -PathType Leaf)) { throw "Staged entry assembly not found: $entryAssembly" }
 
         # Generate + validate Manifest v2, overwriting any legacy plugin.json in the package.
         $pluginId = Get-PluginId -PluginFolder $folder.FullName -PluginName $pluginName
-        $effectiveSdk = if ($SdkVersion) { $SdkVersion } else { Get-CsprojProperty $csprojPath "PluginSdkVersion" }
         $manifest = New-PluginManifestV2 -PluginName $pluginName -Version $version -CsprojPath $csprojPath `
-            -PluginId $pluginId -SdkVersion $effectiveSdk -MinAppVersion $MinAppVersion
+            -PluginId $pluginId -SdkVersion $sharedSdkVersion -MinAppVersion $MinAppVersion `
+            -ManifestPath (Get-ReleaseManifestPath $folder.FullName)
 
         $manifestErrors = Test-PluginManifestV2 -Manifest $manifest
         if ($manifestErrors.Count -gt 0) {
@@ -235,13 +239,27 @@ foreach ($folder in $PluginFolders) {
         Write-Host "  → Manifest v2 written (id: $pluginId)" -ForegroundColor Yellow
 
         # Create the .msplugin package (zip)
-        $packageName = "$pluginName-$version.msplugin"
+        $platformSuffix = if ($Platform -eq "linux-x64") { "-$Platform" } else { "" }
+        $packageName = "$pluginName-$version$platformSuffix.msplugin"
         $packagePath = Join-Path $ReleaseOutputDir $packageName
         $zipStagingPath = "$packagePath.zip"
 
         if (Test-Path $packagePath) { Remove-Item $packagePath }
         if (Test-Path $zipStagingPath) { Remove-Item $zipStagingPath }
-        Compress-Archive -Path "$tempDir\*" -DestinationPath $zipStagingPath -CompressionLevel Optimal
+        # Antivirus scanners briefly lock freshly staged files; retry instead of failing the release.
+        $zipAttempt = 0
+        while ($true) {
+            try {
+                Compress-Archive -Path "$tempDir\*" -DestinationPath $zipStagingPath -CompressionLevel Optimal
+                break
+            }
+            catch [System.IO.IOException] {
+                $zipAttempt++
+                if ($zipAttempt -ge 5) { throw }
+                if (Test-Path $zipStagingPath) { Remove-Item $zipStagingPath }
+                Start-Sleep -Seconds 2
+            }
+        }
         Move-Item -Path $zipStagingPath -Destination $packagePath
 
         # Re-open the exact artifact that will be published. This catches packaging and
@@ -257,6 +275,9 @@ foreach ($folder in $PluginFolders) {
 
             if ($packagedManifest.platforms -is [string]) {
                 throw "Published package manifest 'platforms' must be a JSON array"
+            }
+            if ($packagedManifest.hotReload -ne $manifest.hotReload) {
+                throw "Published package manifest changed the hot reload setting"
             }
             if (-not ($archive.Entries | Where-Object { $_.FullName -eq $packagedManifest.entryPoint })) {
                 throw "Published package is missing entry point '$($packagedManifest.entryPoint)'"
@@ -291,9 +312,7 @@ foreach ($folder in $PluginFolders) {
             Size = (Get-Item $packagePath).Length
         }
 
-        # Cleanup temp dir
         Remove-Item -Recurse -Force $tempDir
-        if (Test-Path $localBuildPluginDir) { Remove-Item -Recurse -Force $localBuildPluginDir }
     }
     catch {
         Write-Host "  ✗ Failed: $_" -ForegroundColor Red
@@ -334,7 +353,8 @@ if ($ReleasedPlugins.Count -gt 0) {
             }
         })
     }
-    $catalogPath = Join-Path $ReleaseOutputDir "plugin-index.json"
+    $catalogName = if ($Platform -eq "linux-x64") { "plugin-index.$Platform.json" } else { "plugin-index.json" }
+    $catalogPath = Join-Path $ReleaseOutputDir $catalogName
     $catalog | ConvertTo-Json -Depth 8 | Set-Content -Path $catalogPath -Encoding utf8
     Write-Host "  ✓ Catalog: $catalogPath" -ForegroundColor Green
     Write-Host ""

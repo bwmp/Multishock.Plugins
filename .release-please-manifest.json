@@ -1,11 +1,11 @@
 {
-    "Plugins/TwitchIntegration": "1.4.0",
-    "Plugins/ImageDetection": "1.4.0",
-    "Plugins/OBSIntegration": "1.3.0",
-    "Plugins/SpeechToText": "1.3.0",
-    "Plugins/VRChatOSC": "1.3.0",
-    "Plugins/RandomNodes": "1.2.0",
-    "Plugins/HeartRateIntegration": "0.1.0",
-    "Plugins/SteamVROverlay": "0.1.0",
-    "Plugins/WebSocketControl": "0.1.0"
+    "Plugins/TwitchIntegration": "1.5.0",
+    "Plugins/ImageDetection": "1.5.0",
+    "Plugins/OBSIntegration": "1.4.0",
+    "Plugins/SpeechToText": "1.4.0",
+    "Plugins/VRChatOSC": "1.4.0",
+    "Plugins/RandomNodes": "1.3.0",
+    "Plugins/HeartRateIntegration": "0.1.1",
+    "Plugins/SteamVROverlay": "0.1.1",
+    "Plugins/WebSocketControl": "0.1.1"
 }

@@ -3,9 +3,11 @@
   "hotReload": false,
   "id": "com.multishock.steamvroverlay",
   "name": "SteamVR overlay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entryPoint": "SteamVROverlay.dll",
   "description": "Control shockers and view plugin information from your wrist in SteamVR.",
   "sdkVersion": "1.18.0",
-  "platforms": ["win-x64"]
+  "platforms": [
+    "win-x64"
+  ]
 }

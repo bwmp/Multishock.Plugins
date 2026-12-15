@@ -3,7 +3,7 @@
   "hotReload": false,
   "id": "com.multishock.imagedetection",
   "name": "Image detection",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "entryPoint": "ImageDetection.dll",
   "description": "Watch your screen for images, health bars and text, and send shocks, vibrations or beeps when they appear.",
   "sdkVersion": "1.18.0",

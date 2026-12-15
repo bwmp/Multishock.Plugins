@@ -3,10 +3,16 @@
   "hotReload": true,
   "id": "com.multishock.heartrateintegration",
   "name": "Heart rate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entryPoint": "HeartRateIntegration.dll",
   "description": "Use readings from a Bluetooth heart-rate monitor in flows.",
   "sdkVersion": "1.18.0",
-  "platforms": ["win-x64"],
-  "tags": ["bluetooth", "heart-rate", "coospo"]
+  "platforms": [
+    "win-x64"
+  ],
+  "tags": [
+    "bluetooth",
+    "heart-rate",
+    "coospo"
+  ]
 }

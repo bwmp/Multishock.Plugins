@@ -3,9 +3,12 @@
   "hotReload": true,
   "id": "com.multishock.twitchintegration",
   "name": "Twitch",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "entryPoint": "TwitchIntegration.dll",
   "description": "Run shocker reactions and flow triggers from Twitch cheers, subscriptions, follows, hype trains and channel points.",
   "sdkVersion": "1.18.0",
-  "platforms": ["win-x64", "linux-x64"]
+  "platforms": [
+    "win-x64",
+    "linux-x64"
+  ]
 }

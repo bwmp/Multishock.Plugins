@@ -3,10 +3,19 @@
   "hotReload": true,
   "id": "com.multishock.websocketcontrol",
   "name": "WebSocket control",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "entryPoint": "WebSocketControl.dll",
   "description": "Let local applications send device commands to MultiShock.",
   "sdkVersion": "1.18.0",
-  "platforms": ["win-x64", "linux-x64", "osx-x64", "osx-arm64"],
-  "tags": ["websocket", "automation", "api"]
+  "platforms": [
+    "win-x64",
+    "linux-x64",
+    "osx-x64",
+    "osx-arm64"
+  ],
+  "tags": [
+    "websocket",
+    "automation",
+    "api"
+  ]
 }

@@ -47,7 +47,15 @@ cmake ../emgucv \
   -DCMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL" \
   > /work/configure.log
 cmake --build . --target cvextern --parallel "$(nproc)" > /work/build.log 2>&1 || { tail -40 /work/build.log; exit 1; }
-cp /work/emgucv/libs/libcvextern.so /out/libcvextern.so
+# Emgu may place the library under libs/runtimes/<platform>/native.
+mapfile -t libraries < <(find /work/emgucv/libs -type f -name libcvextern.so)
+if (( ${#libraries[@]} != 1 )); then
+  echo "Expected one libcvextern.so under /work/emgucv/libs, found ${#libraries[@]}" >&2
+  printf '%s\n' "${libraries[@]}" >&2
+  exit 1
+fi
+echo "Copying ${libraries[0]}"
+cp "${libraries[0]}" /out/libcvextern.so
 strip --strip-unneeded /out/libcvextern.so
 echo "Needs:"; objdump -p /out/libcvextern.so | grep NEEDED
 BUILD
